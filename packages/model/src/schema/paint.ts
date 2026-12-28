@@ -1,6 +1,15 @@
 import { z } from 'zod';
-import { atMost } from './limits';
-import { ColorSchema, NonNegativeSchema, NumberSchema, PointSchema, ResourceIdSchema, UnitSchema } from './primitives';
+import { atMost, NUMBER_RANGES } from './limits';
+import {
+  AngleSchema,
+  ColorSchema,
+  CoordinateSchema,
+  LengthSchema,
+  numberIn,
+  PointSchema,
+  ResourceIdSchema,
+  UnitSchema,
+} from './primitives';
 
 /** Gradient stop; `offset` is 0..1 and stops are sorted by offset (checked in checkReferences). */
 export const GradientStopSchema = z
@@ -35,7 +44,7 @@ export const PaintSchema = z
       type: z.literal('angular'),
       visible,
       center: PointSchema,
-      angle: NumberSchema,
+      angle: AngleSchema,
       stops: z.array(GradientStopSchema).max(...atMost('maxStops')),
     }),
     z.strictObject({ type: z.literal('image'), visible, resourceId: ResourceIdSchema, scaleMode: ScaleModeSchema }),
@@ -48,16 +57,18 @@ export const StrokeSchema = z
   .strictObject({
     visible,
     paint: PaintSchema,
-    width: NonNegativeSchema,
+    width: LengthSchema,
     align: z.enum(['inside', 'center', 'outside']),
     cap: z.enum(['butt', 'round', 'square']),
     join: z.enum(['miter', 'round', 'bevel']),
-    miterLimit: NonNegativeSchema,
-    dash: z.array(NonNegativeSchema).max(...atMost('maxDash')),
-    dashOffset: NumberSchema,
+    miterLimit: numberIn(NUMBER_RANGES.miterLimit),
+    dash: z.array(LengthSchema).max(...atMost('maxDash')),
+    dashOffset: CoordinateSchema,
   })
   .meta({ id: 'Stroke' });
 export type Stroke = z.infer<typeof StrokeSchema>;
+
+const BlurSchema = numberIn(NUMBER_RANGES.blur);
 
 export const EffectSchema = z
   .discriminatedUnion('type', [
@@ -65,18 +76,18 @@ export const EffectSchema = z
       type: z.enum(['dropShadow', 'innerShadow']),
       visible,
       color: ColorSchema,
-      x: NumberSchema,
-      y: NumberSchema,
-      blur: NonNegativeSchema,
+      x: CoordinateSchema,
+      y: CoordinateSchema,
+      blur: BlurSchema,
     }),
     z.strictObject({
       type: z.literal('backgroundBlur'),
       visible,
-      amount: NonNegativeSchema,
-      brightness: NumberSchema,
+      amount: BlurSchema,
+      brightness: numberIn(NUMBER_RANGES.brightness),
       opacity: UnitSchema,
     }),
-    z.strictObject({ type: z.literal('objectBlur'), visible, amount: NonNegativeSchema }),
+    z.strictObject({ type: z.literal('objectBlur'), visible, amount: BlurSchema }),
   ])
   .meta({ id: 'Effect' });
 export type Effect = z.infer<typeof EffectSchema>;

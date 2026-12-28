@@ -1,19 +1,23 @@
 import { z } from 'zod';
 import { GridSettingsSchema, GuideSchema } from './grid';
 import { EffectSchema, PaintSchema, ScaleModeSchema, StrokeSchema } from './paint';
-import { atMost } from './limits';
+import { atMost, NUMBER_LIMITS, rangeMessage, NUMBER_RANGES } from './limits';
 import {
   BlendModeSchema,
   ColorSchema,
   describe,
   GroupBlendModeSchema,
   IdSchema,
+  AngleSchema,
+  CoordinateSchema,
+  LengthSchema,
   MatrixSchema,
   NodeIdSchema,
-  NonNegativeSchema,
-  NumberSchema,
+  numberIn,
   PluginDataSchema,
+  PositiveLengthSchema,
   ResourceIdSchema,
+  SecondsSchema,
   UnitSchema,
 } from './primitives';
 
@@ -34,7 +38,7 @@ export const ConstraintsSchema = z
 export type Constraints = z.infer<typeof ConstraintsSchema>;
 
 export const Transform3dSchema = z
-  .strictObject({ rotateX: NumberSchema, rotateY: NumberSchema, z: NumberSchema })
+  .strictObject({ rotateX: AngleSchema, rotateY: AngleSchema, z: CoordinateSchema })
   .meta({ id: 'Transform3d' });
 export type Transform3d = z.infer<typeof Transform3dSchema>;
 
@@ -43,19 +47,19 @@ export const LayoutSchema = z
     padding: z
       .strictObject({
         enabled: z.boolean(),
-        top: NumberSchema,
-        right: NumberSchema,
-        bottom: NumberSchema,
-        left: NumberSchema,
+        top: CoordinateSchema,
+        right: CoordinateSchema,
+        bottom: CoordinateSchema,
+        left: CoordinateSchema,
       })
       .optional(),
     stack: z
       .strictObject({
         axis: z.enum(['horizontal', 'vertical']),
-        spacing: NumberSchema,
+        spacing: CoordinateSchema,
         /** Per-gap override, length = children − 1. */
         gaps: z
-          .array(NumberSchema)
+          .array(CoordinateSchema)
           .max(...atMost('maxNodes'))
           .optional(),
       })
@@ -83,7 +87,7 @@ export const InteractionSchema = z
     id: IdSchema,
     trigger: z.strictObject({
       type: z.enum(['tap', 'drag', 'hover', 'time', 'keypress', 'voice']),
-      delay: NonNegativeSchema.optional(),
+      delay: SecondsSchema.optional(),
       key: z
         .string()
         .max(...atMost('maxTriggerKeyLength'))
@@ -100,7 +104,7 @@ export const InteractionSchema = z
         animation: z.enum(ANIMATIONS),
         easing: z.enum(EASINGS),
         /** Seconds. */
-        duration: NonNegativeSchema,
+        duration: SecondsSchema,
       }),
       z.strictObject({ type: z.literal('previous') }),
       z.strictObject({ type: z.literal('scrollTo'), destinationId: NodeIdSchema }),
@@ -147,14 +151,12 @@ const containerShape = {
   layout: LayoutSchema.optional(),
 };
 
-const sizeShape = { width: NonNegativeSchema, height: NonNegativeSchema };
+const sizeShape = { width: LengthSchema, height: LengthSchema };
 
 /** [top-left, top-right, bottom-right, bottom-left]. */
-export const CornerRadiusSchema = z
-  .tuple([NonNegativeSchema, NonNegativeSchema, NonNegativeSchema, NonNegativeSchema])
-  .meta({
-    id: 'CornerRadius',
-  });
+export const CornerRadiusSchema = z.tuple([LengthSchema, LengthSchema, LengthSchema, LengthSchema]).meta({
+  id: 'CornerRadius',
+});
 
 // ---------------------------------------------------------------------------
 // Node types (slice 1)
@@ -169,7 +171,7 @@ export const ArtboardSchema = z
     type: z.literal('artboard'),
     clipContent: z.boolean(),
     /** Preview scroll viewport; scrolls when smaller than `height` (checked: `viewport_height_out_of_range`). */
-    viewportHeight: z.number().positive().optional(),
+    viewportHeight: PositiveLengthSchema.optional(),
     grid: GridSettingsSchema.optional(),
     /** In the artboard's local coordinates. */
     guides: z
@@ -215,8 +217,8 @@ export const PolygonSchema = z
     ...styledShape,
     ...sizeShape,
     type: z.literal('polygon'),
-    sides: z.int().min(3).max(100),
-    cornerRadius: NonNegativeSchema,
+    sides: numberIn(NUMBER_RANGES.polygonSides),
+    cornerRadius: LengthSchema,
     /** 0..1; 1 = plain polygon. */
     starRatio: UnitSchema,
   })
@@ -227,10 +229,10 @@ export const LineSchema = z
     ...baseShape,
     strokes: styledShape.strokes,
     type: z.literal('line'),
-    x1: NumberSchema,
-    y1: NumberSchema,
-    x2: NumberSchema,
-    y2: NumberSchema,
+    x1: CoordinateSchema,
+    y1: CoordinateSchema,
+    x2: CoordinateSchema,
+    y2: CoordinateSchema,
   })
   .meta({ id: 'Line' });
 
@@ -267,6 +269,27 @@ export function isPathData(d: string): boolean {
   return true;
 }
 
+const PATH_NUMBER = /-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/g;
+
+/**
+ * The first number of path data `d` outside ±`maxCoordinate` (as written, cut to 40 characters), or null. `d` is
+ * assumed to pass {@link isPathData}: then the only digits are in numbers. `1e400` is caught too (it parses as
+ * `Infinity`).
+ */
+export function pathDataOutOfRange(d: string): string | null {
+  PATH_NUMBER.lastIndex = 0;
+  for (let m = PATH_NUMBER.exec(d); m !== null; m = PATH_NUMBER.exec(d)) {
+    const token = m[0];
+    if (!(Math.abs(Number(token)) <= NUMBER_LIMITS.maxCoordinate)) {
+      return token.length > 40 ? `${token.slice(0, 40)}…` : token;
+    }
+  }
+  return null;
+}
+
+/** The message for a path number {@link pathDataOutOfRange} found. */
+export const pathNumberMessage = (token: string): string => rangeMessage(NUMBER_RANGES.coordinate, token);
+
 export const PathSchema = z
   .strictObject({
     ...baseShape,
@@ -284,9 +307,23 @@ export const PathSchema = z
             input: ctx.value,
             message: `expected path data with absolute M/L/C/Q/Z commands, got ${describe(ctx.value)}`,
           });
+          return;
+        }
+        const token = pathDataOutOfRange(ctx.value);
+        if (token !== null) {
+          ctx.issues.push({
+            code: 'too_big',
+            origin: 'number',
+            maximum: NUMBER_LIMITS.maxCoordinate,
+            input: ctx.value,
+            message: pathNumberMessage(token),
+          });
         }
       })
-      .meta({ pattern: PATH_DATA_PATTERN.source }),
+      .meta({
+        pattern: PATH_DATA_PATTERN.source,
+        description: `Every number is from -${NUMBER_LIMITS.maxCoordinate} to ${NUMBER_LIMITS.maxCoordinate}.`,
+      }),
     fillRule: z.enum(['nonzero', 'evenodd']),
   })
   .meta({ id: 'Path' });
@@ -295,12 +332,12 @@ export const CharacterStyleSchema = z
   .strictObject({
     fontFamily: z.string().max(...atMost('maxFontLength')),
     fontStyle: z.string().max(...atMost('maxFontLength')),
-    fontSize: z.number().positive(),
+    fontSize: numberIn(NUMBER_RANGES.fontSize),
     color: ColorSchema,
     /** 1/1000 em. */
-    letterSpacing: NumberSchema,
+    letterSpacing: numberIn(NUMBER_RANGES.letterSpacing),
     /** px; absent = auto. */
-    lineHeight: NonNegativeSchema.optional(),
+    lineHeight: LengthSchema.optional(),
     underline: z.boolean(),
     strikethrough: z.boolean(),
     textTransform: z.enum(['none', 'uppercase', 'lowercase', 'titlecase']),
@@ -310,16 +347,18 @@ export const CharacterStyleSchema = z
 export type CharacterStyle = z.infer<typeof CharacterStyleSchema>;
 
 /** A styled span of text; `length` counts UTF-16 code units. Run lengths sum to `text.length`. */
-export const TextRunSchema = z.strictObject({ length: z.int().positive(), style: CharacterStyleSchema }).meta({
-  id: 'TextRun',
-});
+export const TextRunSchema = z
+  .strictObject({ length: numberIn(NUMBER_RANGES.runLength), style: CharacterStyleSchema })
+  .meta({
+    id: 'TextRun',
+  });
 export type TextRun = z.infer<typeof TextRunSchema>;
 
 export const TextFrameSchema = z
   .discriminatedUnion('type', [
     z.strictObject({ type: z.literal('point') }),
-    z.strictObject({ type: z.literal('area'), width: NonNegativeSchema, height: NonNegativeSchema }),
-    z.strictObject({ type: z.literal('autoHeight'), width: NonNegativeSchema }),
+    z.strictObject({ type: z.literal('area'), width: LengthSchema, height: LengthSchema }),
+    z.strictObject({ type: z.literal('autoHeight'), width: LengthSchema }),
   ])
   .meta({ id: 'TextFrame' });
 export type TextFrame = z.infer<typeof TextFrameSchema>;
@@ -333,16 +372,16 @@ export const TextSchema = z
     runs: z.array(TextRunSchema).max(...atMost('maxRuns')),
     frame: TextFrameSchema,
     align: z.enum(['left', 'center', 'right']),
-    paragraphSpacing: NonNegativeSchema,
+    paragraphSpacing: LengthSchema,
   })
   .meta({ id: 'Text' });
 
 export const CropSchema = z
   .strictObject({
-    x: NumberSchema,
-    y: NumberSchema,
-    width: NonNegativeSchema,
-    height: NonNegativeSchema,
+    x: CoordinateSchema,
+    y: CoordinateSchema,
+    width: LengthSchema,
+    height: LengthSchema,
   })
   .meta({ id: 'Crop' });
 
@@ -395,8 +434,8 @@ export const NodeOverrideSchema = z
       .array(EffectSchema)
       .max(...atMost('maxEffects'))
       .optional(),
-    width: NonNegativeSchema.optional(),
-    height: NonNegativeSchema.optional(),
+    width: LengthSchema.optional(),
+    height: LengthSchema.optional(),
     text: z
       .string()
       .max(...atMost('maxTextLength'))
@@ -441,13 +480,11 @@ export const SymbolStateSchema = z
 export type SymbolState = z.infer<typeof SymbolStateSchema>;
 
 export const ViewportSchema = z
-  .strictObject({ x: NumberSchema, y: NumberSchema, width: NonNegativeSchema, height: NonNegativeSchema })
+  .strictObject({ x: CoordinateSchema, y: CoordinateSchema, width: LengthSchema, height: LengthSchema })
   .meta({ id: 'Viewport' });
 export type Viewport = z.infer<typeof ViewportSchema>;
 
-/** Most cells a repeat grid may have (`columns × rows`), checked by `grid_too_large`. */
-export const MAX_GRID_CELLS = 10_000;
-const gridCountSchema = z.int().min(1).max(1000);
+const gridCountSchema = numberIn(NUMBER_RANGES.gridCount);
 
 export const BooleanGroupSchema = z
   .strictObject({
@@ -473,8 +510,8 @@ export const RepeatGridSchema = z
     children: z.array(NodeIdSchema).length(1),
     columns: gridCountSchema,
     rows: gridCountSchema,
-    colGap: NonNegativeSchema,
-    rowGap: NonNegativeSchema,
+    colGap: LengthSchema,
+    rowGap: LengthSchema,
     overrides: z.record(CellKeySchema, z.record(NodeIdSchema, CellOverrideSchema)),
   })
   .meta({ id: 'RepeatGrid' });

@@ -99,7 +99,9 @@
           "enum": ["vertical", "horizontal"]
         },
         "position": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         }
       },
       "required": ["orientation", "position"],
@@ -239,11 +241,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "type": {
           "type": "string",
@@ -254,7 +258,8 @@
         },
         "viewportHeight": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "maximum": 10000000
         },
         "grid": {
           "$ref": "#/$defs/GridSettings"
@@ -290,22 +295,34 @@
       "type": "array",
       "prefixItems": [
         {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
         },
         {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
         },
         {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
         },
         {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
         },
         {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         }
       ],
       "items": false,
@@ -316,13 +333,19 @@
       "type": "object",
       "properties": {
         "rotateX": {
-          "type": "number"
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360
         },
         "rotateY": {
-          "type": "number"
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360
         },
         "z": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         }
       },
       "required": ["rotateX", "rotateY", "z"],
@@ -365,14 +388,19 @@
               "$ref": "#/$defs/Color"
             },
             "x": {
-              "type": "number"
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "y": {
-              "type": "number"
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "blur": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 1000
             }
           },
           "required": ["type", "visible", "color", "x", "y", "blur"],
@@ -390,10 +418,13 @@
             },
             "amount": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 1000
             },
             "brightness": {
-              "type": "number"
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
             },
             "opacity": {
               "type": "number",
@@ -416,7 +447,8 @@
             },
             "amount": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 1000
             }
           },
           "required": ["type", "visible", "amount"],
@@ -468,7 +500,8 @@
             },
             "delay": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 3600
             },
             "key": {
               "type": "string",
@@ -515,7 +548,8 @@
                 },
                 "duration": {
                   "type": "number",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 3600
                 }
               },
               "required": ["type", "destinationId", "animation", "easing", "duration"],
@@ -657,7 +691,9 @@
               "$ref": "#/$defs/Point"
             },
             "angle": {
-              "type": "number"
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360
             },
             "stops": {
               "maxItems": 1000,
@@ -696,10 +732,14 @@
       "type": "array",
       "prefixItems": [
         {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         }
       ],
       "items": false,
@@ -740,7 +780,8 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "align": {
           "type": "string",
@@ -756,18 +797,22 @@
         },
         "miterLimit": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 100
         },
         "dash": {
           "maxItems": 64,
           "type": "array",
           "items": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 10000000
           }
         },
         "dashOffset": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         }
       },
       "required": ["visible", "paint", "width", "align", "cap", "join", "miterLimit", "dash", "dashOffset"],
@@ -783,16 +828,24 @@
               "type": "boolean"
             },
             "top": {
-              "type": "number"
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "right": {
-              "type": "number"
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "bottom": {
-              "type": "number"
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "left": {
-              "type": "number"
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
             }
           },
           "required": ["enabled", "top", "right", "bottom", "left"],
@@ -806,13 +859,17 @@
               "enum": ["horizontal", "vertical"]
             },
             "spacing": {
-              "type": "number"
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "gaps": {
               "maxItems": 500000,
               "type": "array",
               "items": {
-                "type": "number"
+                "type": "number",
+                "minimum": -10000000,
+                "maximum": 10000000
               }
             }
           },
@@ -847,7 +904,8 @@
         },
         "gutter": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "margins": {
           "$ref": "#/$defs/Margins"
@@ -864,19 +922,23 @@
       "properties": {
         "top": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "right": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "bottom": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "left": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         }
       },
       "required": ["top", "right", "bottom", "left"],
@@ -890,7 +952,8 @@
         },
         "size": {
           "type": "number",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 10000000
         },
         "color": {
           "$ref": "#/$defs/Color"
@@ -1081,11 +1144,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "type": {
           "type": "string",
@@ -1118,19 +1183,23 @@
       "prefixItems": [
         {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         }
       ],
       "items": false,
@@ -1209,11 +1278,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "type": {
           "type": "string",
@@ -1309,11 +1380,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "type": {
           "type": "string",
@@ -1326,7 +1399,8 @@
         },
         "cornerRadius": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "starRatio": {
           "type": "number",
@@ -1422,16 +1496,24 @@
           "const": "line"
         },
         "x1": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         "y1": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         "x2": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         "y2": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         }
       },
       "required": [
@@ -1529,7 +1611,8 @@
         "d": {
           "type": "string",
           "maxLength": 2097152,
-          "pattern": "^(?:M -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)? -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?(?: (?:M -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)? -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?|L -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)? -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?|C -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?(?: -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?){5}|Q -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?(?: -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?){3}|Z))*)?$"
+          "pattern": "^(?:M -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)? -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?(?: (?:M -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)? -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?|L -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)? -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?|C -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?(?: -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?){5}|Q -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?(?: -?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?){3}|Z))*)?$",
+          "description": "Every number is from -10000000 to 10000000."
         },
         "fillRule": {
           "type": "string",
@@ -1640,7 +1723,8 @@
         },
         "paragraphSpacing": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         }
       },
       "required": [
@@ -1667,8 +1751,8 @@
       "properties": {
         "length": {
           "type": "integer",
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991
+          "minimum": 1,
+          "maximum": 1048576
         },
         "style": {
           "$ref": "#/$defs/CharacterStyle"
@@ -1690,17 +1774,21 @@
         },
         "fontSize": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "maximum": 10000
         },
         "color": {
           "$ref": "#/$defs/Color"
         },
         "letterSpacing": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
         },
         "lineHeight": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "underline": {
           "type": "boolean"
@@ -1752,11 +1840,13 @@
             },
             "width": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 10000000
             },
             "height": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 10000000
             }
           },
           "required": ["type", "width", "height"],
@@ -1771,7 +1861,8 @@
             },
             "width": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 10000000
             }
           },
           "required": ["type", "width"],
@@ -1844,11 +1935,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "type": {
           "type": "string",
@@ -1886,18 +1979,24 @@
       "type": "object",
       "properties": {
         "x": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         "y": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         }
       },
       "required": ["x", "y", "width", "height"],
@@ -2065,11 +2164,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "type": {
           "type": "string",
@@ -2095,11 +2196,13 @@
         },
         "colGap": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "rowGap": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "overrides": {
           "type": "object",
@@ -2310,11 +2413,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "text": {
           "type": "string",
@@ -2573,18 +2678,24 @@
       "type": "object",
       "properties": {
         "x": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         "y": {
-          "type": "number"
+          "type": "number",
+          "minimum": -10000000,
+          "maximum": 10000000
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         }
       },
       "required": ["x", "y", "width", "height"],
@@ -2655,11 +2766,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "resourceId": {
           "$ref": "#/$defs/ResourceId"
@@ -2759,11 +2872,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "resourceId": {
           "$ref": "#/$defs/ResourceId"
@@ -2819,11 +2934,13 @@
         },
         "width": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         },
         "height": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000
         }
       },
       "required": ["id", "kind", "mime", "byteLength"],

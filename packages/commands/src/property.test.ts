@@ -1,4 +1,4 @@
-import { sequentialIds, validateDocument, type BpDocument } from '@bp/model';
+import { NUMBER_LIMITS, sequentialIds, validateDocument, type BpDocument } from '@bp/model';
 import { arbDocument } from '@bp/model/testing';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -56,7 +56,21 @@ function expectValid(editor: Editor): void {
 }
 
 const arbSteps = fc.array(arbStep(), { minLength: 1, maxLength: 30 });
-const doc = () => arbDocument({ maxNodes: 15 });
+/**
+ * Room for the steps' moves and copy offsets: generated translations can sit at the coordinate limit, and commands
+ * don't clamp to `NUMBER_LIMITS` yet (follow-up to #82), so a move there would make an invalid document.
+ */
+const MOVE_ROOM = NUMBER_LIMITS.maxCoordinate / 2;
+function awayFromTheEdge(d: BpDocument): BpDocument {
+  const limit = NUMBER_LIMITS.maxCoordinate - MOVE_ROOM;
+  for (const node of Object.values(d.nodes)) {
+    for (const i of [4, 5] as const) {
+      node.transform[i] = Math.max(-limit, Math.min(limit, node.transform[i]));
+    }
+  }
+  return d;
+}
+const doc = () => arbDocument({ maxNodes: 15 }).map(awayFromTheEdge);
 
 describe('undo/redo properties', () => {
   it('undo-all returns the original document and redo-all the final one', () => {
