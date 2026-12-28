@@ -1,6 +1,14 @@
 /// <reference types="vite/client" />
 // oxlint-disable vitest/expect-expect -- many tests assert through expectRejection / expectRoundTrip
-import { canonicalStringify, deserialize, SCHEMA_VERSION, serialize, type BpDocument, type Resource } from '@bp/model';
+import {
+  canonicalStringify,
+  deserialize,
+  DOCUMENT_LIMITS,
+  SCHEMA_VERSION,
+  serialize,
+  type BpDocument,
+  type Resource,
+} from '@bp/model';
 import { arbDocument, reverseKeyOrder, sampleDocument } from '@bp/model/testing';
 import fc from 'fast-check';
 import { unzipSync } from 'fflate';
@@ -299,5 +307,14 @@ describe('writer errors', () => {
     const error = await expectRejection(writeBp(doc, resources), 'unsupported_resource');
     expect(error.message).toBe("This file is damaged and can't be opened.");
     expect(error.name).toBe('BpFormatError');
+  });
+});
+
+describe('writeBp document limits (#81)', () => {
+  it('rejects a document it would refuse to open as too_large', async () => {
+    const { doc, resources } = await withRealResources(sampleDocument());
+    doc.pages[0]!.name = 'x'.repeat(DOCUMENT_LIMITS.maxNameLength + 1);
+    const error = await expectRejection(writeBp(doc, resources), 'too_large', { entry: 'document.json' });
+    expect(error.detail).toEqual({ entry: 'document.json' });
   });
 });

@@ -75,3 +75,12 @@ describe('.bp container, 20k nodes and 100 images', () => {
     }
   });
 });
+
+describe('rejecting a hostile document', () => {
+  test('deserialize 200k invalid stubs', { timeout: 300_000 }, async ({ bench }) => {
+    const nodes = Object.fromEntries(Array.from({ length: 200_000 }, (_, i) => [`n${i}`, { type: 'rectangle' }]));
+    const json = JSON.stringify({ ...createDocument(sequentialIds('d')), nodes });
+    expect(deserialize(json).ok).toBe(false);
+    await measure('deserialize 200k invalid stubs', () => deserialize(json), bench);
+  });
+});

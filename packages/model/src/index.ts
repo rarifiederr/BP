@@ -1,6 +1,7 @@
 export * from './schema';
 export { randomIds, sequentialIds, type IdGenerator } from './ids';
 export {
+  checkDocumentLimits,
   checkInserted,
   checkReferences,
   createCheckContext,
