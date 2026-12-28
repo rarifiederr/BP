@@ -45,3 +45,84 @@ export type DocumentLimit = keyof typeof DOCUMENT_LIMITS;
 
 /** The argument of a schema's `.max()`: `abort` makes a failing length skip the checks after it (the regexes). */
 export const atMost = (limit: DocumentLimit) => [DOCUMENT_LIMITS[limit], { abort: true }] as const;
+
+/**
+ * Ranges on number values (ADR 0002 "Numeric bounds"). Every number in the schema has a finite lower and upper bound
+ * from this table (or 0, 1, 3 or `DOCUMENT_LIMITS.maxTextLength`), so no single value can make the renderer's math
+ * overflow. Like {@link DOCUMENT_LIMITS} it is part of what a valid document is: frozen, and not configurable.
+ */
+export const NUMBER_LIMITS = Object.freeze({
+  /** ±this for coordinates and offsets; 0..this for lengths. 10 km at 1 px = 1 mm. */
+  maxCoordinate: 10_000_000,
+  /** ±this for matrix entries `a`…`d` (scale, rotation, skew). */
+  maxMatrixLinear: 10_000,
+  /** ±this, in degrees: gradient `angle`, `transform3d.rotateX`/`rotateY`. */
+  maxAngle: 360,
+  /** 0..this: trigger `delay` and action `duration`. */
+  maxSeconds: 3_600,
+  /** 0..this: shadow `blur`, background and object blur `amount`. */
+  maxBlur: 1_000,
+  /** ±this, in percent: background blur `brightness`. */
+  maxBrightness: 100,
+  /** 0..this: stroke `miterLimit`. */
+  maxMiterLimit: 100,
+  /** Above 0..this: `fontSize`. */
+  maxFontSize: 10_000,
+  /** ±this, in 1/1000 em: `letterSpacing`. */
+  maxLetterSpacing: 10_000,
+  /** 1..this: layout grid `columns`. */
+  maxGridColumns: 100,
+  /** 1..this: repeat grid `columns` and `rows`. */
+  maxGridCount: 1_000,
+  /** Most cells a repeat grid may have (`columns × rows`), checked by `grid_too_large`. */
+  maxGridCells: 10_000,
+  /** 3..this: polygon `sides`. */
+  maxPolygonSides: 100,
+});
+export type NumberLimit = keyof typeof NUMBER_LIMITS;
+
+/** A closed (or, with `exclusiveMin`, half-open) range of numbers. */
+export interface NumberRange {
+  readonly min: number;
+  readonly max: number;
+  /** `min` itself is out of range. */
+  readonly exclusiveMin?: boolean;
+  /** Integers only (a fraction is zod's `invalid_type`, not out of range). */
+  readonly int?: boolean;
+}
+
+/** `expected a number from <min> to <max>, got <value>`; "above <min>" for exclusive minimums. */
+export function rangeMessage(range: NumberRange, got: string): string {
+  return range.exclusiveMin === true
+    ? `expected a number above ${range.min} and at most ${range.max}, got ${got}`
+    : `expected a number from ${range.min} to ${range.max}, got ${got}`;
+}
+
+/** Whether `value` is in `range` (NaN never is). Integer-ness is not checked: that's the schema's `invalid_type`. */
+export function inRange(value: number, range: NumberRange): boolean {
+  return (range.exclusiveMin === true ? value > range.min : value >= range.min) && value <= range.max;
+}
+
+const C = NUMBER_LIMITS.maxCoordinate;
+/** The named ranges of `primitives.ts`, shared by the schema and the limit walker (`check-limits.ts`). */
+export const NUMBER_RANGES = Object.freeze({
+  coordinate: { min: -C, max: C },
+  length: { min: 0, max: C },
+  positiveLength: { min: 0, max: C, exclusiveMin: true },
+  matrixLinear: { min: -NUMBER_LIMITS.maxMatrixLinear, max: NUMBER_LIMITS.maxMatrixLinear },
+  angle: { min: -NUMBER_LIMITS.maxAngle, max: NUMBER_LIMITS.maxAngle },
+  seconds: { min: 0, max: NUMBER_LIMITS.maxSeconds },
+  unit: { min: 0, max: 1 },
+  squareGridSize: { min: 1, max: C },
+  blur: { min: 0, max: NUMBER_LIMITS.maxBlur },
+  brightness: { min: -NUMBER_LIMITS.maxBrightness, max: NUMBER_LIMITS.maxBrightness },
+  miterLimit: { min: 0, max: NUMBER_LIMITS.maxMiterLimit },
+  fontSize: { min: 0, max: NUMBER_LIMITS.maxFontSize, exclusiveMin: true },
+  letterSpacing: { min: -NUMBER_LIMITS.maxLetterSpacing, max: NUMBER_LIMITS.maxLetterSpacing },
+  gridColumns: { min: 1, max: NUMBER_LIMITS.maxGridColumns, int: true },
+  gridCount: { min: 1, max: NUMBER_LIMITS.maxGridCount, int: true },
+  polygonSides: { min: 3, max: NUMBER_LIMITS.maxPolygonSides, int: true },
+  runLength: { min: 1, max: DOCUMENT_LIMITS.maxTextLength, int: true },
+  byteLength: { min: 0, max: Number.MAX_SAFE_INTEGER, int: true },
+} satisfies Record<string, NumberRange>);
+export type NumberRangeName = keyof typeof NUMBER_RANGES;

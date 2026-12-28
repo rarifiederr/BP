@@ -1,6 +1,6 @@
 import type { BlendMode, BpDocument, Id, Matrix, Node, NodeId } from '@bp/model';
 import { boundsInSpace, getNode, repeatGridLayout } from '../geometry/bounds';
-import { invert, multiply, transformRect, translate, type Rect } from '../matrix';
+import { invert, isRenderableMatrix, multiply, transformRect, translate, type Rect } from '../matrix';
 import { deviceMatrix, screenToDocument } from '../viewport';
 import type { DrawBackend, FrameInfo, LayerSpec, PaintSpec, ShapeSpec } from './backend';
 import { effectsFor, growRect, isZeroOutset } from './effects';
@@ -379,8 +379,8 @@ function drawNode(ctx: Ctx, id: NodeId, parentWorld: Matrix, depth: number): voi
     return;
   }
   const world = multiply(parentWorld, node.transform);
-  const det = world[0] * world[3] - world[1] * world[2];
-  if (det === 0 || !Number.isFinite(det)) {
+  // Singular, or so large after nesting that the backend's float32 math would overflow: not drawn.
+  if (!isRenderableMatrix(world)) {
     return;
   }
   switch (node.type) {

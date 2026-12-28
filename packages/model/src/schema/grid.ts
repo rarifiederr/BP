@@ -1,18 +1,19 @@
 import { z } from 'zod';
-import { ColorSchema, NonNegativeSchema, NumberSchema } from './primitives';
+import { NUMBER_RANGES } from './limits';
+import { ColorSchema, CoordinateSchema, LengthSchema, numberIn } from './primitives';
 
 /** A ruler guide. `vertical` guides sit at x = position, `horizontal` ones at y = position. Addressed by index. */
 export const GuideSchema = z
-  .strictObject({ orientation: z.enum(['vertical', 'horizontal']), position: NumberSchema })
+  .strictObject({ orientation: z.enum(['vertical', 'horizontal']), position: CoordinateSchema })
   .meta({ id: 'Guide' });
 export type Guide = z.infer<typeof GuideSchema>;
 
 export const MarginsSchema = z
   .strictObject({
-    top: NonNegativeSchema,
-    right: NonNegativeSchema,
-    bottom: NonNegativeSchema,
-    left: NonNegativeSchema,
+    top: LengthSchema,
+    right: LengthSchema,
+    bottom: LengthSchema,
+    left: LengthSchema,
   })
   .meta({ id: 'Margins' });
 export type Margins = z.infer<typeof MarginsSchema>;
@@ -21,8 +22,8 @@ export type Margins = z.infer<typeof MarginsSchema>;
 export const LayoutGridSchema = z
   .strictObject({
     visible: z.boolean(),
-    columns: z.int().min(1).max(100),
-    gutter: NonNegativeSchema,
+    columns: numberIn(NUMBER_RANGES.gridColumns),
+    gutter: LengthSchema,
     margins: MarginsSchema,
     color: ColorSchema,
   })
@@ -30,7 +31,7 @@ export const LayoutGridSchema = z
 export type LayoutGrid = z.infer<typeof LayoutGridSchema>;
 
 export const SquareGridSchema = z
-  .strictObject({ visible: z.boolean(), size: z.number().min(1), color: ColorSchema })
+  .strictObject({ visible: z.boolean(), size: numberIn(NUMBER_RANGES.squareGridSize), color: ColorSchema })
   .meta({ id: 'SquareGrid' });
 export type SquareGrid = z.infer<typeof SquareGridSchema>;
 

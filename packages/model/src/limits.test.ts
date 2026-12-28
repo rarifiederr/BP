@@ -20,8 +20,9 @@ const textId = 'n5';
 /** A valid path `d` of exactly `length` characters, made of cubic segments: the regex engine's worst case. */
 function pathData(length: number): string {
   const segment = ' C 1 1 1 1 1 1';
-  const d = 'M 0 0' + segment.repeat(Math.floor((length - 5) / segment.length));
-  return d + '1'.repeat(length - d.length); // digits lengthen the last number
+  const segments = segment.repeat(Math.floor((length - 5) / segment.length));
+  // Leading zeros lengthen the first number without leaving the coordinate range.
+  return 'M ' + '0'.repeat(length - 4 - segments.length) + ' 0' + segments;
 }
 
 interface Row {
@@ -63,7 +64,9 @@ const characterStyle = (d: Raw, i: number) => ({ id: `cs${i}`, name: '', style: 
 function setText(d: Raw, n: number): void {
   const t = node(d, textId);
   t.text = x(n);
-  t.runs = [{ length: n, style: style(d) }];
+  // One run can't be longer than the text limit (a number range), so the text one over it takes a second run.
+  const first = Math.min(n, DOCUMENT_LIMITS.maxTextLength);
+  t.runs = [{ length: first, style: style(d) }, ...(n > first ? [{ length: n - first, style: style(d) }] : [])];
 }
 
 const rows: Row[] = [
@@ -447,13 +450,13 @@ describe('schema limits', () => {
     expect(checkDocumentLimits(doc)?.code).toBe('limit_exceeded');
   });
 
-  it('leaves exact lengths and number ranges as too_big', () => {
+  it('leaves exact lengths as too_big, and number ranges are out_of_range', () => {
     const doc = sample();
     node(doc, 'n18').children = ['n19', 'n19'];
     node(doc, 'n9').sides = 101;
     const result = validateDocument(doc);
     expect(result.ok ? [] : result.issues.map((i) => [i.path, i.code])).toEqual([
-      ['/nodes/n9/sides', 'too_big'],
+      ['/nodes/n9/sides', 'out_of_range'],
       ['/nodes/n18/children', 'too_big'],
     ]);
   });

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fill, makeDoc, PAGE, RecordingBackend, stroke, translateM, type TestDoc } from '../test-helpers';
 import type { FrameInfo, ShapeSpec } from './backend';
 import { drawScene } from './draw-scene';
-import { parseColor } from './paint';
+import { MAX_DASH_SEGMENTS, parseColor } from './paint';
 import { PASTEBOARD_COLOR } from './theme';
 
 const FRAME: FrameInfo = { viewport: { zoom: 1, panX: 0, panY: 0 }, dpr: 1, cssWidth: 1000, cssHeight: 800 };
@@ -223,6 +223,29 @@ describe('stroke alignment', () => {
     const t = makeDoc();
     t.add('rectangle', 'r', { fills: [], strokes: [{ ...stroke(2, 'center'), dash: [4, 2], dashOffset: 1 }] });
     expect(run(t).draws[0]?.paint.stroke).toMatchObject({ dash: [4, 2], dashOffset: 1 });
+  });
+
+  it('draws a dash too small for its shape solid (#82), and keeps a normal one', () => {
+    const t = makeDoc();
+    const tiny = { ...stroke(2, 'center'), dash: [0.001, 0.001] };
+    t.add('rectangle', 'big', { width: 1e7, height: 1e7, fills: [], strokes: [tiny] });
+    t.add('rectangle', 'small', { width: 4, height: 4, fills: [], strokes: [tiny] });
+    t.add('rectangle', 'normal', { width: 100, height: 100, fills: [], strokes: [{ ...tiny, dash: [8, 6] }] });
+    const [big, small, normal] = run(t).draws.map((d) => d.paint.stroke);
+    expect(big?.dash).toEqual([]);
+    expect(small?.dash).toEqual([0.001, 0.001]);
+    expect(normal?.dash).toEqual([8, 6]);
+  });
+
+  it('keeps a dash at MAX_DASH_SEGMENTS periods and drops it one period over', () => {
+    // A 2500 × 2500 square: perimeter 10,000, so a period of 1 is exactly the cap.
+    const t = makeDoc();
+    t.add('rectangle', 'at', { width: 2500, height: 2500, fills: [], strokes: [{ ...stroke(1), dash: [0.5, 0.5] }] });
+    t.add('rectangle', 'over', { width: 2500, height: 2500, fills: [], strokes: [{ ...stroke(1), dash: [0.5, 0.4] }] });
+    const [at, over] = run(t).draws.map((d) => d.paint.stroke?.dash);
+    expect(MAX_DASH_SEGMENTS).toBe(10_000);
+    expect(at).toEqual([0.5, 0.5]);
+    expect(over).toEqual([]);
   });
 });
 
