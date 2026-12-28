@@ -1,6 +1,7 @@
 // `readBp` in a Web Worker with a time limit (#81), so that a hostile or very large file can't freeze the UI or keep an
 // operation waiting forever. One worker per read, ended on every way out: ending it is what stops a runaway read.
 import { BP_ERROR_MESSAGES, BpFormatError, readBp, type BpFormatErrorDetail, type ReadBpResult } from '@bp/io';
+import { withNullPrototypes } from '@bp/model';
 import { fromWire, type ReadReply, type ReadRequest } from './protocol';
 
 /** Ten times #55's budget for opening a 20k-layer file. */
@@ -73,7 +74,8 @@ export function createWorkerReader({
         const failed = (): void => reject(aborted({ aborted: 'worker_error' }));
         worker.onmessage = ({ data }) => {
           if (data.ok) {
-            resolve(data.result);
+            // The reply was structured-cloned, which gives `nodes` and `resources` a prototype again.
+            resolve({ ...data.result, document: withNullPrototypes(data.result.document) });
           } else {
             reject(fromWire(data.error));
           }
