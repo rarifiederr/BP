@@ -3,6 +3,14 @@ import { pointInOutline } from './distance';
 import { flattenPath, parsePathData } from './path-data';
 
 describe('parsePathData', () => {
+  it.each(['1e400', '-1e400'])('stops at a non-finite number (%s)', (big) => {
+    expect(parsePathData(`M 0 0 L 1 1 L ${big} 2 L 3 3`)).toEqual([
+      { type: 'M', x: 0, y: 0 },
+      { type: 'L', x: 1, y: 1 },
+    ]);
+    expect(parsePathData(`M ${big} 0 L 1 1`)).toEqual([]);
+  });
+
   it('parses M L C Q Z', () => {
     expect(parsePathData('M 0 0 L 10 0 C 1 2 3 4 5 6 Q 7 8 9 10 Z')).toEqual([
       { type: 'M', x: 0, y: 0 },

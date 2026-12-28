@@ -5,6 +5,8 @@ import {
   applyToPoint,
   determinant,
   invert,
+  isRenderableMatrix,
+  MAX_WORLD_ENTRY,
   matrixScale,
   multiply,
   rotate,
@@ -117,5 +119,26 @@ describe('matrix', () => {
     expect(unionRect(a, null)).toBe(a);
     expect(unionRect(null, a)).toBe(a);
     expect(unionRect(a, { x: 5, y: -1, width: 1, height: 1 })).toEqual({ x: 0, y: -1, width: 6, height: 3 });
+  });
+});
+
+describe('isRenderableMatrix (#82)', () => {
+  it.each<[string, Matrix, boolean]>([
+    ['the identity', IDENTITY, true],
+    ['a large but bounded scale', [1e16, 0, 0, 1e16, 1e18, -1e18], true],
+    ['every entry at MAX_WORLD_ENTRY', [1e18, 0, 0, 1e18, 1e18, 1e18], true],
+    ['a NaN entry', [1, 0, 0, 1, Number.NaN, 0], false],
+    ['an infinite entry', [Infinity, 0, 0, 1, 0, 0], false],
+    ['a singular matrix', [1, 2, 2, 4, 0, 0], false],
+    ['a zero scale', [0, 0, 0, 0, 0, 0], false],
+    ['a linear entry above MAX_WORLD_ENTRY', [1e18 * 1.01, 0, 0, 1, 0, 0], false],
+    ['a translation above MAX_WORLD_ENTRY', [1, 0, 0, 1, 0, -2e18], false],
+    ['an underflowing determinant', [1e-200, 0, 0, 1e-200, 0, 0], false],
+  ])('%s: %s', (_, m, expected) => {
+    expect(isRenderableMatrix(m)).toBe(expected);
+  });
+
+  it('is 1e18', () => {
+    expect(MAX_WORLD_ENTRY).toBe(1e18);
   });
 });
