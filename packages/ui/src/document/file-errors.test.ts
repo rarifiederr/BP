@@ -59,7 +59,7 @@ describe('fileErrorMessage', () => {
     [
       'save',
       'invalid_document',
-      'This document contains a size, position or other value that Blank Page can’t save. Undo your last change and try again.',
+      'This document contains a size, position or other value that Blank Page can’t save. Undo your recent changes and try again.',
     ],
     [
       'save',
