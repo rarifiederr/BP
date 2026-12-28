@@ -1,5 +1,5 @@
 // oxlint-disable vitest/expect-expect -- many tests assert through expectRejection / expectRoundTrip
-import { SCHEMA_VERSION, serialize, type BpDocument, type Resource } from '@bp/model';
+import { DOCUMENT_LIMITS, SCHEMA_VERSION, serialize, type BpDocument, type Resource } from '@bp/model';
 import { sampleDocument } from '@bp/model/testing';
 import { unzipSync } from 'fflate';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -410,6 +410,35 @@ describe('limits (#81)', () => {
     await expectRejection(readBp(patchEntry(valid, 'manifest.json', { compression: 14 })), 'unsupported_compression', {
       entry: 'manifest.json',
     });
+  });
+});
+
+describe('document limits (#81)', () => {
+  const longName = 'x'.repeat(DOCUMENT_LIMITS.maxNameLength + 1);
+  const overLimit = (d: BpDocument) => void (d.pages[0]!.name = longName);
+
+  it('rejects a document over a model limit as too_large, with the LoadError and no byte limit', async () => {
+    const zip = await build({ document: edited(overLimit) });
+    const error = await expectRejection(readBp(zip), 'too_large', { entry: 'document.json' });
+    expect(error.detail.limit).toBeUndefined();
+    expect(error.detail.loadError).toMatchObject({
+      kind: 'schema',
+      issues: [{ path: '/pages/0/name', code: 'limit_exceeded' }],
+    });
+  });
+
+  it('is still too_large when the document is damaged too', async () => {
+    const document = edited((d) => {
+      overLimit(d);
+      d.id = 'not an id';
+    });
+    const error = await expectRejection(readBp(await build({ document })), 'too_large');
+    expect(error.detail.loadError).toMatchObject({ issues: [{ code: 'invalid_format' }, { code: 'limit_exceeded' }] });
+  });
+
+  it('keeps plain damage as invalid_document', async () => {
+    const document = edited((d) => void (d.id = 'not an id'));
+    await expectRejection(readBp(await build({ document })), 'invalid_document');
   });
 });
 

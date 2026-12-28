@@ -1,4 +1,4 @@
-import { serialize, type BpDocument, type ResourceId } from '@bp/model';
+import { checkDocumentLimits, serialize, type BpDocument, type ResourceId } from '@bp/model';
 import {
   checkEntryLimits,
   exceedsRatio,
@@ -42,6 +42,10 @@ export async function writeBp(
   const generator = opts.generator ?? DEFAULT_GENERATOR;
   if (generator.length > MAX_GENERATOR_LENGTH) {
     throw new RangeError(`generator is longer than ${MAX_GENERATOR_LENGTH} characters`);
+  }
+  // The reader would refuse it, so it isn't written.
+  if (checkDocumentLimits(doc) !== null) {
+    throw bpError('too_large', { entry: DOCUMENT_PATH });
   }
   const encoder = new TextEncoder();
   const docBytes = encoder.encode(serialize(doc));

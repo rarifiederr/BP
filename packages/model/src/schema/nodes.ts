@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { GridSettingsSchema, GuideSchema } from './grid';
 import { EffectSchema, PaintSchema, ScaleModeSchema, StrokeSchema } from './paint';
+import { atMost } from './limits';
 import {
   BlendModeSchema,
   ColorSchema,
@@ -53,7 +54,10 @@ export const LayoutSchema = z
         axis: z.enum(['horizontal', 'vertical']),
         spacing: NumberSchema,
         /** Per-gap override, length = children − 1. */
-        gaps: z.array(NumberSchema).optional(),
+        gaps: z
+          .array(NumberSchema)
+          .max(...atMost('maxNodes'))
+          .optional(),
       })
       .optional(),
   })
@@ -80,8 +84,14 @@ export const InteractionSchema = z
     trigger: z.strictObject({
       type: z.enum(['tap', 'drag', 'hover', 'time', 'keypress', 'voice']),
       delay: NonNegativeSchema.optional(),
-      key: z.string().optional(),
-      utterance: z.string().optional(),
+      key: z
+        .string()
+        .max(...atMost('maxTriggerKeyLength'))
+        .optional(),
+      utterance: z
+        .string()
+        .max(...atMost('maxUtteranceLength'))
+        .optional(),
     }),
     action: z.discriminatedUnion('type', [
       z.strictObject({
@@ -105,7 +115,7 @@ export type Interaction = z.infer<typeof InteractionSchema>;
 
 const baseShape = {
   id: NodeIdSchema,
-  name: z.string(),
+  name: z.string().max(...atMost('maxNameLength')),
   visible: z.boolean(),
   locked: z.boolean(),
   /** Maps the node's local space to its parent's (the page for roots). */
@@ -113,24 +123,27 @@ const baseShape = {
   transform3d: Transform3dSchema.optional(),
   opacity: UnitSchema,
   blendMode: BlendModeSchema,
-  effects: z.array(EffectSchema),
+  effects: z.array(EffectSchema).max(...atMost('maxEffects')),
   /** Absent = auto. */
   constraints: ConstraintsSchema.optional(),
   /** "Mark for Export". */
   exportMark: z.boolean().optional(),
-  interactions: z.array(InteractionSchema).optional(),
+  interactions: z
+    .array(InteractionSchema)
+    .max(...atMost('maxInteractions'))
+    .optional(),
   pluginData: PluginDataSchema.optional(),
   /** Only on nodes inside a symbolInstance: the master node this copy mirrors (ADR 0002, slice 2a). */
   sourceId: NodeIdSchema.optional(),
 };
 
 const styledShape = {
-  fills: z.array(PaintSchema),
-  strokes: z.array(StrokeSchema),
+  fills: z.array(PaintSchema).max(...atMost('maxFills')),
+  strokes: z.array(StrokeSchema).max(...atMost('maxStrokes')),
 };
 
 const containerShape = {
-  children: z.array(NodeIdSchema),
+  children: z.array(NodeIdSchema).max(...atMost('maxNodes')),
   layout: LayoutSchema.optional(),
 };
 
@@ -159,7 +172,10 @@ export const ArtboardSchema = z
     viewportHeight: z.number().positive().optional(),
     grid: GridSettingsSchema.optional(),
     /** In the artboard's local coordinates. */
-    guides: z.array(GuideSchema).optional(),
+    guides: z
+      .array(GuideSchema)
+      .max(...atMost('maxGuides'))
+      .optional(),
   })
   .meta({ id: 'Artboard' });
 
@@ -228,17 +244,20 @@ export const PathSchema = z
     ...baseShape,
     ...styledShape,
     type: z.literal('path'),
-    d: z.string().regex(PATH_DATA_PATTERN, {
-      error: (iss) => `expected path data with absolute M/L/C/Q/Z commands, got ${describe(iss.input)}`,
-    }),
+    d: z
+      .string()
+      .max(...atMost('maxPathDataLength'))
+      .regex(PATH_DATA_PATTERN, {
+        error: (iss) => `expected path data with absolute M/L/C/Q/Z commands, got ${describe(iss.input)}`,
+      }),
     fillRule: z.enum(['nonzero', 'evenodd']),
   })
   .meta({ id: 'Path' });
 
 export const CharacterStyleSchema = z
   .strictObject({
-    fontFamily: z.string(),
-    fontStyle: z.string(),
+    fontFamily: z.string().max(...atMost('maxFontLength')),
+    fontStyle: z.string().max(...atMost('maxFontLength')),
     fontSize: z.number().positive(),
     color: ColorSchema,
     /** 1/1000 em. */
@@ -273,8 +292,8 @@ export const TextSchema = z
     ...baseShape,
     strokes: styledShape.strokes,
     type: z.literal('text'),
-    text: z.string(),
-    runs: z.array(TextRunSchema),
+    text: z.string().max(...atMost('maxTextLength')),
+    runs: z.array(TextRunSchema).max(...atMost('maxRuns')),
     frame: TextFrameSchema,
     align: z.enum(['left', 'center', 'right']),
     paragraphSpacing: NonNegativeSchema,
@@ -327,12 +346,24 @@ export const NodeOverrideSchema = z
     visible: z.boolean().optional(),
     opacity: UnitSchema.optional(),
     transform: MatrixSchema.optional(),
-    fills: z.array(PaintSchema).optional(),
-    strokes: z.array(StrokeSchema).optional(),
-    effects: z.array(EffectSchema).optional(),
+    fills: z
+      .array(PaintSchema)
+      .max(...atMost('maxFills'))
+      .optional(),
+    strokes: z
+      .array(StrokeSchema)
+      .max(...atMost('maxStrokes'))
+      .optional(),
+    effects: z
+      .array(EffectSchema)
+      .max(...atMost('maxEffects'))
+      .optional(),
     width: NonNegativeSchema.optional(),
     height: NonNegativeSchema.optional(),
-    text: z.string().optional(),
+    text: z
+      .string()
+      .max(...atMost('maxTextLength'))
+      .optional(),
     resourceId: ResourceIdSchema.optional(),
   })
   .meta({ id: 'NodeOverride' });
@@ -347,7 +378,13 @@ export type OverriddenProps = z.infer<typeof OverriddenPropsSchema>;
 
 /** Per-cell data of a repeat grid (data drop): text and images only. */
 export const CellOverrideSchema = z
-  .strictObject({ text: z.string().optional(), resourceId: ResourceIdSchema.optional() })
+  .strictObject({
+    text: z
+      .string()
+      .max(...atMost('maxTextLength'))
+      .optional(),
+    resourceId: ResourceIdSchema.optional(),
+  })
   .meta({ id: 'CellOverride' });
 export type CellOverride = z.infer<typeof CellOverrideSchema>;
 
@@ -358,7 +395,11 @@ const CellKeySchema = z.string().regex(CELL_KEY_PATTERN, {
 });
 
 export const SymbolStateSchema = z
-  .strictObject({ id: IdSchema, name: z.string(), overrides: z.record(NodeIdSchema, NodeOverrideSchema) })
+  .strictObject({
+    id: IdSchema,
+    name: z.string().max(...atMost('maxNameLength')),
+    overrides: z.record(NodeIdSchema, NodeOverrideSchema),
+  })
   .meta({ id: 'SymbolState' });
 export type SymbolState = z.infer<typeof SymbolStateSchema>;
 
@@ -377,7 +418,10 @@ export const BooleanGroupSchema = z
     ...styledShape,
     type: z.literal('booleanGroup'),
     /** Operands in z-order; the first is the base for `subtract`. */
-    children: z.array(NodeIdSchema).min(1),
+    children: z
+      .array(NodeIdSchema)
+      .min(1)
+      .max(...atMost('maxNodes')),
     op: z.enum(['union', 'subtract', 'intersect', 'exclude']),
   })
   .meta({ id: 'BooleanGroup' });
@@ -404,7 +448,10 @@ export const SymbolMasterSchema = z
     ...containerShape,
     type: z.literal('symbolMaster'),
     blendMode: GroupBlendModeSchema,
-    states: z.array(SymbolStateSchema).min(1),
+    states: z
+      .array(SymbolStateSchema)
+      .min(1)
+      .max(...atMost('maxStates')),
     defaultStateId: IdSchema,
   })
   .meta({ id: 'SymbolMaster' });

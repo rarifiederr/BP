@@ -27,7 +27,7 @@ export interface BpFormatErrorDetail {
   found?: number;
   supported?: number;
   resourceId?: ResourceId;
-  /** `invalid_document` only. */
+  /** `invalid_document`, and `too_large` when reading a document over a model limit (no `limit` then). */
   loadError?: LoadError;
   /** `read_aborted` only. A timeout also sets `actual` and `max`, in ms. */
   aborted?: 'timeout' | 'worker_error';
