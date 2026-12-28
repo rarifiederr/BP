@@ -67,6 +67,18 @@ describe('a read in a worker', () => {
     expect(worker.terminate).toHaveBeenCalledTimes(1);
   });
 
+  it('gives nodes and resources without a prototype, which structured clone does not keep (#83)', async () => {
+    const { bytes } = await sampleFile();
+    const { read } = setup();
+
+    const { document } = await read(bytes);
+
+    for (const key of ['constructor', 'toString', '__proto__']) {
+      expect(document.nodes[key]).toBeUndefined();
+      expect(document.resources[key]).toBeUndefined();
+    }
+  });
+
   it('carries migratedFrom and the options', async () => {
     const result = { ...(await readBp(await writeBp(createDocument(), new Map()))), migratedFrom: 0 };
     const spy = vi.spyOn(io, 'readBp').mockResolvedValue(result);

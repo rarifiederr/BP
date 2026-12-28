@@ -1,4 +1,5 @@
 import { randomIds, type IdGenerator } from './ids';
+import { nullRecord } from './safe-keys';
 import {
   SCHEMA_VERSION,
   type BpDocument,
@@ -51,7 +52,13 @@ export function createPage(name = 'Page 1', ids: IdGenerator = randomIds): Page 
 /** A new, valid document with one empty page. */
 export function createDocument(ids: IdGenerator = randomIds): BpDocument {
   const id = ids();
-  return { schemaVersion: SCHEMA_VERSION, id, pages: [createPage('Page 1', ids)], nodes: {}, resources: {} };
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    id,
+    pages: [createPage('Page 1', ids)],
+    nodes: nullRecord(),
+    resources: nullRecord(),
+  };
 }
 
 function base(id: string, name: string) {

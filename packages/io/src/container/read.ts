@@ -1,4 +1,11 @@
-import { deserialize, SCHEMA_VERSION, type BpDocument, type Resource, type ResourceId } from '@bp/model';
+import {
+  deserialize,
+  rejectProtoKey,
+  SCHEMA_VERSION,
+  type BpDocument,
+  type Resource,
+  type ResourceId,
+} from '@bp/model';
 import {
   checkEntryHeader,
   checkEntryLimits,
@@ -32,14 +39,6 @@ export interface ReadBpResult {
 }
 
 const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04];
-
-/** Same as `deserialize`: a `__proto__` member would be dropped by zod or pollute a prototype. */
-function rejectProtoKey(key: string, value: unknown): unknown {
-  if (key === '__proto__') {
-    throw new SyntaxError('the key "__proto__" is not allowed');
-  }
-  return value;
-}
 
 function decodeUtf8(bytes: Uint8Array, entry: string): string {
   try {
