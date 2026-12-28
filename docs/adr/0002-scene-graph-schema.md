@@ -291,6 +291,86 @@ String lengths are Unicode code points, which is what zod and JSON Schema `maxLe
 - Path data is matched one segment at a time (`isPathData`), not with the single `PATH_DATA_PATTERN`, which stays as the JSON Schema `pattern`: on long data V8 throws `RangeError` (~10M characters) and JavaScriptCore (WebKit) silently fails to match valid data (from about 260k).
 - It then parses the document with its nodes left as `unknown`, and node by node, stopping at 50 issues. The order of issues is shell first.
 
+## Numeric bounds (#82)
+
+**Decision (option 1 of #82):** every number in the schema has a finite lower and upper bound, so no single value can turn the renderer's math into `Infinity` or `NaN`. The bounds are sized so that no realistic document is rejected. Products of several bounded values stay finite in float64 and, after the view matrix, in CanvasKit's float32 (max ≈ 3.4e38). Nesting can still multiply transforms without limit, so the renderer keeps a few guards (below).
+
+### Where the bounds live
+
+A sibling table `NUMBER_LIMITS` in `packages/model/src/schema/limits.ts`, re-exported from `@bp/model`. It is not merged into `DOCUMENT_LIMITS`, because that table holds caps on _sizes_ (one maximum, used by `atMost` and the size walker), while these are _ranges_ on values, with their own issue code. Like `DOCUMENT_LIMITS`, it is frozen, not configurable, and changing a value is a schema change (§5). The fixed integer ranges already in the schema move into it too, so every bound is in one of the two tables.
+
+Named schemas in `primitives.ts` replace `NumberSchema` and `NonNegativeSchema`, which are removed so that no unbounded number is left:
+
+| Schema                 | Range                 | Used for                                                                                                                                                                                                                                                               |
+| ---------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CoordinateSchema`     | ±`maxCoordinate`      | Matrix `e`, `f`; line `x1`…`y2`; guide `position`; viewport `x`, `y`; `Point` (gradient points); padding; stack `spacing` and `gaps`; `dashOffset`; shadow `x`, `y`; `transform3d.z`; every number in path `d`.                                                        |
+| `LengthSchema`         | 0..`maxCoordinate`    | `width`, `height` (nodes, area and auto-height text, viewport, symbol overrides, resource metadata); `cornerRadius` (rectangle, polygon); `colGap`, `rowGap`; layout grid `gutter` and `margins`; stroke `width` and `dash` entries; `lineHeight`; `paragraphSpacing`. |
+| `PositiveLengthSchema` | > 0..`maxCoordinate`  | `viewportHeight`.                                                                                                                                                                                                                                                      |
+| `MatrixLinearSchema`   | ±`maxMatrixLinear`    | Matrix `a`, `b`, `c`, `d`.                                                                                                                                                                                                                                             |
+| `AngleSchema`          | ±`maxAngle` (degrees) | Angular gradient `angle`; `transform3d.rotateX`, `rotateY`.                                                                                                                                                                                                            |
+| `SecondsSchema`        | 0..`maxSeconds`       | Trigger `delay`; action `duration`.                                                                                                                                                                                                                                    |
+| `UnitSchema`           | 0..1 (unchanged)      | Opacity, stop `offset`.                                                                                                                                                                                                                                                |
+
+Field-specific ranges, written in place with the table's values:
+
+| `NUMBER_LIMITS` key | Value      | Applies to                                                                  | Why                                                                                                                                   |
+| ------------------- | ---------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxCoordinate`     | 10,000,000 | See `CoordinateSchema`, `LengthSchema`; square grid `size` is 1..this.      | 10 km at 1 px = 1 mm; far beyond any artboard. A 1e7 rectangle × a 1e4 scale is 1e11, exact to about 1e-5 in float64.                 |
+| `maxMatrixLinear`   | 10,000     | Matrix `a`…`d`.                                                             | Sizes live in `width`/`height`, so real scales are near 1. Two nested levels at the cap with a 1e7 coordinate stay below 2^53 (1e15). |
+| `maxAngle`          | 360        | `AngleSchema`.                                                              | Writers normalize angles; nothing needs more than one turn either way.                                                                |
+| `maxSeconds`        | 3,600      | `SecondsSchema`.                                                            | Preview timers: `setTimeout` fires at once above 2^31 ms (24.8 days).                                                                 |
+| `maxBlur`           | 1,000      | Shadow `blur`; background and object blur `amount` (0..this).               | #108 comment. The renderer still clamps the sigma to `MAX_SIGMA` (32).                                                                |
+| `maxBrightness`     | 100        | Background blur `brightness` (±this).                                       | Percent; matches the renderer's `MAX_BRIGHTNESS`.                                                                                     |
+| `maxMiterLimit`     | 100        | Stroke `miterLimit` (0..this).                                              | Stroke reach is `width × miterLimit` (≤ 1e9).                                                                                         |
+| `maxFontSize`       | 10,000     | `fontSize` (> 0..this).                                                     | Bounds the text-size estimate and glyph sizes.                                                                                        |
+| `maxLetterSpacing`  | 10,000     | `letterSpacing` (±this, in 1/1000 em: ±10 em).                              |                                                                                                                                       |
+| `maxGridColumns`    | 100        | Layout grid `columns` (1..this, integer). Moved from `grid.ts`.             | Unchanged value.                                                                                                                      |
+| `maxGridCount`      | 1,000      | Repeat grid `columns` and `rows` (1..this, integer). Moved from `nodes.ts`. | Unchanged value.                                                                                                                      |
+| `maxGridCells`      | 10,000     | `columns × rows` (the `grid_too_large` check). Replaces `MAX_GRID_CELLS`.   | Unchanged value.                                                                                                                      |
+| `maxPolygonSides`   | 100        | Polygon `sides` (3..this, integer).                                         | Unchanged value.                                                                                                                      |
+
+Integers that only count things keep their existing bounds: a text run's `length` is 1..`DOCUMENT_LIMITS.maxTextLength` (new upper bound), and resource `byteLength` stays `z.int().min(0)` (zod caps it at `Number.MAX_SAFE_INTEGER`; io's byte caps bound the real size).
+
+**Path data.** `PATH_DATA_PATTERN` can't bound magnitudes and accepts `1e400`, which `Number()` turns into `Infinity`. `isPathData` additionally checks that every number is within ±`maxCoordinate`, with the same issue code as other numbers. The pattern stays the JSON Schema `pattern`, and the JSON Schema `description` of `d` states the range (JSON Schema can't express it).
+
+**`effects` count.** `maxEffects` stays 100. The renderer's per-node cap (`MAX_SHADOWS_PER_KIND` = 4 drop and 4 inner shadows drawn, later ones ignored; the first background blur; object blurs combined into one sigma) bounds the drawing cost whatever the count, so the file format doesn't have to copy renderer tuning. A schema cap of 4 would reject files that render correctly, and every later renderer change would become a schema change. 100 keeps the loop over effects trivial.
+
+**Rule (tested):** in the generated JSON Schema, every `number` and `integer` has a finite lower bound (`minimum` or `exclusiveMinimum`) and a finite `maximum`. Every bound is 0, 1, 3 (polygon sides), a value of `NUMBER_LIMITS` or its negative, `DOCUMENT_LIMITS.maxTextLength` (run length) or `Number.MAX_SAFE_INTEGER` (integers only).
+
+### Issues, migration and writers
+
+- **Issue code.** A zod `too_big` or `too_small` on a number becomes a `schema` issue with code `out_of_range` and the message `expected a number from <min> to <max>, got <value>` (`describe` the value; say "above 0" for exclusive minimums). The string and array cases stay `limit_exceeded`.
+- **No `SCHEMA_VERSION` bump, no migration.** BP is unreleased (§5): no `.bp` files exist outside development, so narrowing at v1 is allowed, as in slice 2a (`wrong_resource_kind`) and #81 (document limits). Every v1 fixture is already in range; the largest values are a translation of 381 and `rotateX` 10. After the first public release, changing any value in `NUMBER_LIMITS` bumps the version (§5).
+- **Writers.** `writeBp` must not write a file that `readBp` refuses (#233). `findLimitViolation` gains a `numbers` option (default `true`) and checks every numeric field against its range, returning a violation with code `out_of_range`. `checkDocumentLimits` therefore also reports numbers, and `writeBp` throws `invalid_document` for `out_of_range` (`too_large` stays for `limit_exceeded`). The pre-zod pass in `validateDocument` passes `numbers: false`: numbers can't make zod collect millions of issues, so zod checks them node by node as usual. The walker repeats the schema's field list, so a drift test (below) checks that the two agree on every numeric field.
+- **Follow-up (outside `model`, not in #82):** commands that compute numbers (drag, resize, rotate, nudge, typed values in the Property Inspector) must clamp to these ranges, so that autosave never meets `invalid_document`. Model exports the ranges for that. The EM files it as an issue against `commands`.
+
+### Renderer guards still needed
+
+Bounded inputs make each node's own math finite. These cases remain:
+
+1. **Nested transforms.** World matrices are products along the parent chain (up to `MAX_DEPTH` = 256), so 1e4 per level can still overflow. `drawNode` and hit-testing already skip a node whose world determinant is zero or not finite. Add one shared `isRenderableMatrix(m)` in `matrix.ts`: every entry finite, determinant finite and non-zero, and every entry within ±`MAX_WORLD_ENTRY` = 1e18, so that the entry × a 1e7 coordinate × zoom·dpr (≤ 64 × 4) stays well within float32 (about 2.6e27). Use it in `drawNode`, hit-testing and `bounds.ts` (`nodeWorldMatrix`, `boundsInSpace`, which have no guard today). Bounds of a node with an unusable matrix are `null`, never `NaN`.
+2. **Path parsing.** `parsePathData` stops at the first non-finite number, as it already does at an unknown command. This is defense in depth for documents that commands build before validation.
+3. **Tiny dashes.** A bounded dash can still be tiny (for example `[0.001, 0.001]` on a 1e7 rectangle: about 2e10 segments). Skia gives up above 1,000,000 segments, and far fewer already stall a frame. Add `MAX_DASH_SEGMENTS` = 10,000 per stroke: when the outline's perimeter estimate (`2 × (width + height)` of its local box) divided by the dash period exceeds it, the stroke is drawn solid. Dashes that small look solid at any zoom where the whole shape is visible.
+4. **Effects.** The existing clamps (`MAX_SIGMA`, `MAX_OFFSET`, `MAX_BRIGHTNESS`, `MAX_SHADOWS_PER_KIND`) stay. Some are now redundant, but they're cheap.
+5. **Not needed:** stroke reach (≤ 1e9), repeat grids (1,000 × 2e7 = 2e10), text size estimates (at most `maxTextLength` lines × a 1e7 line height = 1e13), grid overlays (already capped per frame) and zero sizes (valid, and already handled where a division could happen) all stay finite.
+
+### Tests (#62)
+
+**Model (Vitest):**
+
+- Each named schema and field-specific range: the bounds are accepted; just outside them (for example `max * (1 + 1e-12)`, `-max`, `0` for exclusive minimums, `1e308`) is rejected with `out_of_range` at the right pointer and a message naming the range and the value.
+- A document with `width: 1e308`, a matrix entry of `1e308` and shadow `x: 1e308` is rejected by `validateDocument` / `deserialize` with those issues; no `RangeError`.
+- Path `d`: `M 10000000 0` is accepted; `M 10000001 0` and `M 1e400 0` are rejected with `out_of_range`.
+- The one-table rule above, by walking `z.toJSONSchema(DocumentSchema)` (like the `DOCUMENT_LIMITS` test).
+- Drift between the walker and the schema: for every numeric leaf of every v1 fixture, set it just above its maximum and just below its minimum; `validateDocument` and `checkDocumentLimits` both report `out_of_range` at the same path. In-range fixtures give `null`.
+- The pre-zod pass ignores numbers (`numbers: false`): an out-of-range number gives zod's per-node issue, not an early single issue.
+- `arbNumber`, `arbNonNegative`, `fontSize` and square grid `size` arbitraries generate only in-range values (renamed after the new schemas); the existing property "every generated document validates" keeps passing.
+- v1 fixtures load unchanged; `packages/model/schema/bp-document.schema.json` is regenerated and its drift test passes.
+
+**io:** `writeBp` refuses a document with an out-of-range number (`invalid_document`); `readBp` of a hand-made file with `width: 1e308` rejects with `invalid_document`.
+
+**Render:** `isRenderableMatrix` (non-finite, singular, above `MAX_WORLD_ENTRY`); 100 nested groups each scaled by 1e4 draw without throwing, the recording backend receives no non-finite number, bounds are `null` (not `NaN`) and hit-testing returns nothing; `parsePathData` stops at a non-finite number; a 1e7 rectangle with dash `[0.001, 0.001]` is recorded without a dash, and a normal dash is kept.
+
 ## Test approach (#62, Vitest)
 
 - **Arbitraries** (`arbDocument({ maxNodes })`): generate a tree shape first (each new node picks a parent among earlier containers or a page root), then props per type; ids from `sequentialIds`; numbers from `fc.double({ noNaN: true, noDefaultInfinity: true })` with `-0` mapped to `0`; colors from 4 bytes; optional fields either omitted or set, never `undefined`.
