@@ -168,7 +168,9 @@ async function read(bytes: Uint8Array, limits: BpLimits): Promise<ReadBpResult> 
       const { found, supported } = loaded.error;
       throw bpError('newer_version', { versionOf: 'schema', found, supported });
     }
-    throw bpError('invalid_document', { entry: DOCUMENT_PATH, loadError: loaded.error });
+    // A document over a limit of the model is too large, whatever else is wrong with it.
+    const tooLarge = loaded.error.kind === 'schema' && loaded.error.issues.some((i) => i.code === 'limit_exceeded');
+    throw bpError(tooLarge ? 'too_large' : 'invalid_document', { entry: DOCUMENT_PATH, loadError: loaded.error });
   }
   const document = loaded.doc;
   if ((loaded.migratedFrom ?? SCHEMA_VERSION) !== manifest.schemaVersion) {

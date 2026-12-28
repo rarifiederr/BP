@@ -165,13 +165,15 @@ class BpFormatError extends Error {
       limit?: keyof BpLimits; actual?: number; max?: number;
       versionOf?: 'format' | 'schema'; found?: number; supported?: number;
       resourceId?: ResourceId;
-      loadError?: LoadError; // invalid_document only
+      loadError?: LoadError; // invalid_document, and too_large from a document limit
       aborted?: 'timeout' | 'worker_error'; // read_aborted only
     } = {},
     options?: ErrorOptions, // cause: the fflate or TextDecoder error
   );
 }
 ```
+
+**Document limits (#81, ADR 0002).** `readBp` rejects with `too_large`, with `entry: 'document.json'` and `loadError`, when any schema issue is `limit_exceeded`. `writeBp` rejects the same way (no `loadError`) when `checkDocumentLimits` finds a violation, so BP never writes a file it refuses to open. `limit` names byte limits only: unset with `entry: 'document.json'` means a document limit.
 
 `readBp` and `writeBp` reject only with `BpFormatError`; any other exception is a bug. Draft messages (the Tech Writer reviews the wording in 8c, where they reach the UI): `newer_version`: "This file was made with a newer version of Blank Page. Update Blank Page to open it." `too_large`: "This file is too large to open." `not_a_bp_file`: "This isn't a Blank Page file." `read_aborted`: "Blank Page couldn't finish opening this file. It may be too large or too complex. Try again." Every other code: "This file is damaged and can't be opened." The `code` is the stable contract; messages may change.
 

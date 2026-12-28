@@ -50,6 +50,7 @@ describe('manifest and document schemaVersion', () => {
     migratedFrom.throws = false;
     expect(error).toBeInstanceOf(BpFormatError);
     expect((error as BpFormatError).code).toBe('corrupt');
+    expect((error as BpFormatError).detail).toEqual({}); // nothing about the cause
     expect((error as BpFormatError).cause).toBeInstanceOf(TypeError);
   });
 });

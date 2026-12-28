@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { atMost } from './limits';
 
 /** Version of the document schema. Bumped with a migration whenever the schema changes (ADR 0002 §5). */
 export const SCHEMA_VERSION = 1;
@@ -73,7 +74,10 @@ export const GroupBlendModeSchema = z.enum([...BLEND_MODES, 'passThrough']).meta
 export type GroupBlendMode = z.infer<typeof GroupBlendModeSchema>;
 
 /** Plugin-owned data, keyed by plugin id (reserved for #53). */
-export const PluginDataSchema = z.record(z.string(), z.record(z.string(), z.string())).meta({ id: 'PluginData' });
+const PluginKeySchema = z.string().max(...atMost('maxPluginKeyLength'));
+export const PluginDataSchema = z
+  .record(PluginKeySchema, z.record(PluginKeySchema, z.string().max(...atMost('maxPluginValueLength'))))
+  .meta({ id: 'PluginData' });
 export type PluginData = z.infer<typeof PluginDataSchema>;
 
 /** Short, readable rendering of an unexpected input for error messages. */
