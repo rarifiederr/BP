@@ -442,6 +442,19 @@ describe('document limits (#81)', () => {
   });
 });
 
+describe('numeric bounds (#82)', () => {
+  it('rejects a hand-made document with width 1e308 as invalid_document', async () => {
+    const document = edited((d) => void ((d.nodes.n2 as { width: number }).width = 1e308));
+    const error = await expectRejection(readBp(await build({ document })), 'invalid_document', {
+      entry: 'document.json',
+    });
+    expect(error.detail.loadError).toMatchObject({
+      kind: 'schema',
+      issues: [{ path: '/nodes/n2/width', code: 'out_of_range' }],
+    });
+  });
+});
+
 describe('lying headers', () => {
   /** `doc` with the lottie resource's byteLength set to `byteLength`, and the entry's originalSize to match. */
   async function lyingLottie(byteLength: number): Promise<Uint8Array> {

@@ -43,8 +43,12 @@ export async function writeBp(
   if (generator.length > MAX_GENERATOR_LENGTH) {
     throw new RangeError(`generator is longer than ${MAX_GENERATOR_LENGTH} characters`);
   }
-  // The reader would refuse it, so it isn't written.
-  if (checkDocumentLimits(doc) !== null) {
+  // The reader would refuse it, so it isn't written: too large over a size limit, invalid with a number out of range.
+  const violation = checkDocumentLimits(doc);
+  if (violation?.code === 'out_of_range') {
+    throw bpError('invalid_document', { entry: DOCUMENT_PATH, loadError: { kind: 'schema', issues: [violation] } });
+  }
+  if (violation !== null) {
     throw bpError('too_large', { entry: DOCUMENT_PATH });
   }
   const encoder = new TextEncoder();

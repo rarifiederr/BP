@@ -61,6 +61,9 @@ const SAVE: Readonly<Record<PlatformFsErrorCode, string> & Partial<Record<BpForm
     'This document refers to an image, video, animation or font that Blank Page can’t find, so it can’t be saved.',
   unsupported_resource:
     'This document contains an image, video, animation or font in a format that Blank Page can’t save.',
+  // A number outside the document's ranges (#82): a command produced it, so undoing it is the way out.
+  invalid_document:
+    'This document contains a size, position or other value that Blank Page can’t save. Undo your last change and try again.',
   not_granted: 'Blank Page no longer has access to this file. Use Save As to choose where to save.',
   not_found:
     'The place you’re saving to couldn’t be found. It may have been moved or deleted. Use Save As to choose another location.',

@@ -27,12 +27,11 @@ describe('fileErrorMessage', () => {
     });
   });
 
-  it.each(FORMAT.filter((c) => !['too_large', 'missing_resource', 'unsupported_resource'].includes(c)))(
-    'save: %s is never thrown, so the text is the generic one',
-    (code) => {
-      expect(fileErrorMessage('save', code)).toBe(SAVE_GENERIC);
-    },
-  );
+  it.each(
+    FORMAT.filter((c) => !['too_large', 'missing_resource', 'unsupported_resource', 'invalid_document'].includes(c)),
+  )('save: %s is never thrown, so the text is the generic one', (code) => {
+    expect(fileErrorMessage('save', code)).toBe(SAVE_GENERIC);
+  });
 
   it.each(FORMAT)('open and revert say the same about the contents: %s', (code) => {
     expect(fileErrorMessage('revert', code)).toBe(fileErrorMessage('open', code));
@@ -56,6 +55,11 @@ describe('fileErrorMessage', () => {
       'save',
       'too_large',
       'This document is too large to save. Remove some large images, videos or other items and try again.',
+    ],
+    [
+      'save',
+      'invalid_document',
+      'This document contains a size, position or other value that Blank Page can’t save. Undo your last change and try again.',
     ],
     [
       'save',
