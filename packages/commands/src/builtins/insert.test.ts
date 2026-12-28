@@ -1,5 +1,6 @@
 import {
   createNode,
+  withNullPrototypes,
   DEFAULT_CHARACTER_STYLE,
   materializeInstance,
   PLACEMENT_CHECKS,
@@ -17,9 +18,11 @@ import { copySubtree, testRegistry } from '../testing';
 import type { InsertArgs } from './insert';
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+/** A copy of a document as a load makes it: `nodes` and `resources` without a prototype. */
+const cloneDoc = (doc: BpDocument): BpDocument => withNullPrototypes(clone(doc));
 
 function editorFor(doc: BpDocument, selection?: SelectionInput) {
-  const editor = createEditor({ document: clone(doc), registry: testRegistry(), validate: 'every' });
+  const editor = createEditor({ document: cloneDoc(doc), registry: testRegistry(), validate: 'every' });
   if (selection) {
     editor.setSelection(selection);
   }
@@ -41,12 +44,12 @@ function expectInsert(doc: BpDocument, args: InsertArgs, pageId = 'p1'): BpDocum
     expect(after.document.nodes[n.id]).toStrictEqual(n);
   }
   expect(editor.undo()).toBe(true);
-  expect(editor.getState().document).toStrictEqual(clone(doc));
+  expect(editor.getState().document).toStrictEqual(cloneDoc(doc));
   expect(editor.getState().selection).toStrictEqual(before.selection);
   expect(editor.redo()).toBe(true);
   expect(editor.getState().document).toStrictEqual(after.document);
   expect(editor.getState().selection).toStrictEqual(after.selection);
-  return clone(after.document);
+  return cloneDoc(after.document);
 }
 
 /** Dispatches an insert that must fail; checks that nothing changed and returns the error code. */
@@ -55,7 +58,7 @@ function rejected(doc: BpDocument, args: unknown): string | null {
   const before = editor.getState();
   const result = editor.dispatchCommand({ type: 'node.insert', args });
   expect(editor.getState()).toBe(before);
-  expect(editor.getState().document).toStrictEqual(clone(doc));
+  expect(editor.getState().document).toStrictEqual(cloneDoc(doc));
   return result.ok ? null : result.error.code;
 }
 
@@ -238,20 +241,17 @@ describe('node.insert parent lookups', () => {
     expectInsert(after, { parentId: 'g2', node: rect('r') });
   });
 
-  it('keeps a "__proto__" key in pluginData an own key and leaves Object.prototype alone', () => {
+  it('rejects a "__proto__" key in pluginData, which would make a file that cannot be opened (#83)', () => {
     const node = JSON.parse(
-      `{"id":"r","type":"rectangle","name":"R","transform":[1,0,0,1,0,0],"width":1,"height":1,"pluginData":{"__proto__":{"polluted":true}}}`,
+      `{"id":"r","type":"rectangle","name":"R","transform":[1,0,0,1,0,0],"width":1,"height":1,"pluginData":{"__proto__":{"polluted":"yes"}}}`,
     ) as Node;
-    const editor = editorFor(sampleDocument());
-    const result = editor.dispatch('node.insert', {
-      parentId: 'n1',
-      node: { ...rect('r'), pluginData: node.pluginData },
-    });
-    expect(result).toEqual({ ok: true, recorded: true });
-    const stored = editor.getState().document.nodes.r as Node;
-    expect(Object.hasOwn(stored.pluginData ?? {}, '__proto__')).toBe(true);
-    expect(Object.getPrototypeOf(stored.pluginData)).toBe(Object.prototype);
-    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+    expect(rejected(sampleDocument(), { parentId: 'n1', node: { ...rect('r'), pluginData: node.pluginData } })).toBe(
+      'invalid_args',
+    );
+    expect(rejected(sampleDocument(), { parentId: 'n1', node: group('g', ['r']), descendants: [node] })).toBe(
+      'invalid_args',
+    );
+    expect(({} as { polluted?: string }).polluted).toBeUndefined();
   });
 });
 

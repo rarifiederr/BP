@@ -216,6 +216,14 @@ function deserialize(
 - **Canonical JSON:** object keys sorted by code-unit order at every level, arrays kept in order, numbers via `JSON.stringify` (shortest round-tripping form), `-0` written as `0`, non-finite numbers rejected by the schema. Compact by default; `pretty` (2-space) for fixtures. Same document ⇒ byte-identical output (stable diffs, hashing, golden tests). Sorting costs O(n log k) and is covered by the #55 save benchmark.
 - **deserialize = `JSON.parse` → `migrate` → shape validation → `checkReferences`.** Migration runs on untyped JSON; only the final result is validated against the current schema. Nothing is repaired silently.
 
+### In-memory records (#83)
+
+- `doc.nodes` and `doc.resources` have **null prototypes** in every document returned by `createDocument` or `validateDocument`, and therefore by `deserialize` and `readBp`. Immer edits, undo and redo preserve them.
+- **Structured clone does not.** Every receiver of a document sent through `postMessage` (today the read worker's caller) calls `withNullPrototypes`.
+- A document assembled by hand (spread, raw `JSON.parse`) doesn't have them until it is validated. This is defense in depth: **`Object.hasOwn` / `ownNode` stays the required lookup rule.** Records keyed by node id inside a node (`overridden`, `overrides`) are still plain objects.
+- An own `__proto__` member at any depth is refused: by `rejectProtoKey` for JSON text (a `json` error, or `corrupt` for a `.bp` manifest) and by `findForbiddenKey` for objects given to `validateDocument` (`forbidden_key`).
+- Reserving the id `constructor`, which Immer's `applyPatches` can't patch through, is tracked in #243.
+
 ### 5. Migrations
 
 ```ts

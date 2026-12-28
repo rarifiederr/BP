@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
+import { withNullPrototypes } from './safe-keys';
 import { migrate } from './migrate';
 import { MIGRATIONS } from './migrations';
 import { SCHEMA_VERSION } from './schema';
@@ -40,7 +41,7 @@ describe('version fixtures', () => {
   });
 
   it.each(entries.filter((e) => e.version === SCHEMA_VERSION))('$path loads unchanged (identity path)', ({ json }) => {
-    expect(deserialize(json)).toStrictEqual({ ok: true, doc: JSON.parse(json) });
+    expect(deserialize(json)).toStrictEqual({ ok: true, doc: withNullPrototypes(JSON.parse(json)) });
   });
 
   it.each(entries.filter((e) => e.version < SCHEMA_VERSION))(

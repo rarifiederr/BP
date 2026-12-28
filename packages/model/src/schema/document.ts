@@ -80,7 +80,9 @@ export const DocumentSchema = z.strictObject({
     .array(PageSchema)
     .min(1)
     .max(...atMost('maxPages')),
+  /** No prototype in a created or validated document, but structured clone adds one: see `withNullPrototypes`. */
   nodes: z.record(NodeIdSchema, NodeSchema),
+  /** As `nodes`: no prototype; see `withNullPrototypes`. */
   resources: z.record(ResourceIdSchema, ResourceSchema),
   pluginData: PluginDataSchema.optional(),
   assets: AssetsSchema.optional(),
