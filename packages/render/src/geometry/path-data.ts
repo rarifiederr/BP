@@ -21,8 +21,8 @@ const TOKEN = /([A-Za-z])|(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/g;
 
 /**
  * Parses absolute `M L C Q Z` path data. Extra coordinate pairs repeat the command (`M` repeats as `L`).
- * Parsing stops at the first unknown command (such as an arc) or incomplete argument list and returns what
- * it has, so malformed data never throws.
+ * Parsing stops at the first unknown command (such as an arc), incomplete argument list or non-finite number and
+ * returns what it has, so malformed data never throws.
  */
 export function parsePathData(d: string): PathCommand[] {
   const tokens = [...d.matchAll(TOKEN)].map((m) => (m[1] !== undefined ? m[1] : Number(m[2])));
@@ -43,7 +43,8 @@ export function parsePathData(d: string): PathCommand[] {
     while (first || typeof tokens[i] === 'number') {
       first = false;
       const args = tokens.slice(i, i + count);
-      if (args.length < count || args.some((a) => typeof a !== 'number')) {
+      // A non-finite number (`1e400`) also ends the path: commands may build data before it is validated.
+      if (args.length < count || args.some((a) => typeof a !== 'number' || !Number.isFinite(a))) {
         return out;
       }
       i += count;

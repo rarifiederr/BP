@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { GridSettingsSchema, GuideSchema } from './grid';
-import { atMost } from './limits';
+import { atMost, NUMBER_RANGES } from './limits';
 import { CharacterStyleSchema, NodeSchema } from './nodes';
 import {
   ColorSchema,
   IdSchema,
   NodeIdSchema,
-  NonNegativeSchema,
+  LengthSchema,
+  numberIn,
   PluginDataSchema,
   ResourceIdSchema,
   SCHEMA_VERSION,
@@ -36,9 +37,9 @@ export const ResourceSchema = z
     id: ResourceIdSchema,
     kind: z.enum(RESOURCE_KINDS),
     mime: z.string().max(...atMost('maxMimeLength')),
-    byteLength: z.int().min(0),
-    width: NonNegativeSchema.optional(),
-    height: NonNegativeSchema.optional(),
+    byteLength: numberIn(NUMBER_RANGES.byteLength),
+    width: LengthSchema.optional(),
+    height: LengthSchema.optional(),
   })
   .meta({ id: 'Resource' });
 export type Resource = z.infer<typeof ResourceSchema>;
