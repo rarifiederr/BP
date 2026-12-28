@@ -77,6 +77,7 @@ Also:
 
 - A copy made by a newer version of Blank Page is **not** damaged: keep it, don't overwrite it, show nothing.
 - If recovery storage itself can't be read, show nothing and delete nothing.
+- If reading a copy is given up on (`read_aborted`: it takes too long, or the reader fails), the copy is not known to be damaged: keep it and show nothing.
 - If a copy can't be **written** (storage full or unavailable), show the toast `RECOVERY.writeFailed` once per launch or load, never a dialog, and keep trying.
 - Log the error code and detail only, never the document's content or `cause`.
 
