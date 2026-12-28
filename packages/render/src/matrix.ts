@@ -26,6 +26,26 @@ export function determinant(m: Matrix): number {
   return m[0] * m[3] - m[1] * m[2];
 }
 
+/**
+ * Largest world-matrix entry the renderer draws with: an entry × a 1e7 coordinate × zoom·dpr (≤ 64 × 4) stays well
+ * within float32 (about 2.6e27), which CanvasKit uses (ADR 0002 "Numeric bounds").
+ */
+export const MAX_WORLD_ENTRY = 1e18;
+
+/**
+ * Whether a world matrix can be drawn, hit-tested and measured: every entry finite and within ±{@link MAX_WORLD_ENTRY},
+ * and a finite, non-zero determinant. Nested transforms can overflow even though each one is bounded by the schema.
+ */
+export function isRenderableMatrix(m: Matrix): boolean {
+  for (const v of m) {
+    if (!(Math.abs(v) <= MAX_WORLD_ENTRY)) {
+      return false;
+    }
+  }
+  const det = determinant(m);
+  return det !== 0 && Number.isFinite(det);
+}
+
 /** The inverse, or `null` when `m` is singular (or the result is not finite). */
 export function invert(m: Matrix): Matrix | null {
   const det = determinant(m);

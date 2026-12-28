@@ -1,7 +1,16 @@
-import type { BpDocument, BooleanGroupNode, Id, Matrix, Node, NodeId } from '@bp/model';
+import {
+  IDENTITY,
+  type BpDocument,
+  type BooleanGroupNode,
+  type Id,
+  type Matrix,
+  type Node,
+  type NodeId,
+} from '@bp/model';
 import { getNode, outlineBox, repeatGridLayout, strokeExtent, type Box } from './geometry/bounds';
 import { outlineDistances, pointInOutline } from './geometry/distance';
 import { estimateTextSize, localOutline, type Outline, type TextMeasurer } from './geometry/outline';
+import { isRenderableMatrix, multiply, translate } from './matrix';
 import { clampZoom, type Point } from './viewport';
 
 /** Default hit tolerance, in screen (CSS) pixels. */
@@ -42,6 +51,8 @@ interface Ctx {
 interface Local {
   readonly p: Point;
   readonly s: number;
+  /** The node space's world matrix: what isn't drawn (`isRenderableMatrix`) can't be hit either. */
+  readonly w: Matrix;
 }
 
 type Part = 'fill' | 'stroke';
@@ -49,6 +60,10 @@ type Part = 'fill' | 'stroke';
 function toLocal(m: Matrix, at: Local): Local | null {
   const det = m[0] * m[3] - m[1] * m[2];
   if (det === 0 || !Number.isFinite(det)) {
+    return null;
+  }
+  const w = multiply(at.w, m);
+  if (!isRenderableMatrix(w)) {
     return null;
   }
   const dx = at.p.x - m[4];
@@ -59,7 +74,7 @@ function toLocal(m: Matrix, at: Local): Local | null {
   if (!Number.isFinite(x) || !Number.isFinite(y)) {
     return null;
   }
-  return { p: { x, y }, s: at.s * k };
+  return { p: { x, y }, s: at.s * k, w };
 }
 
 function inRect(p: Point, x: number, y: number, w: number, h: number, pad = 0): boolean {
@@ -336,7 +351,8 @@ function hitRepeatGrid(ctx: Ctx, node: Node & { type: 'repeatGrid' }, at: Local)
   // Cells paint in row-major order, so later cells are on top and are tested first.
   const cells = rows.flatMap((row) => cols.map((col) => ({ col, row }))).sort((a, b) => b.row - a.row || b.col - a.col);
   for (const { col, row } of cells) {
-    const shifted: Local = { p: { x: p.x - col * pitchX, y: p.y - row * pitchY }, s: at.s };
+    const shift = translate(col * pitchX, row * pitchY);
+    const shifted: Local = { p: { x: p.x - col * pitchX, y: p.y - row * pitchY }, s: at.s, w: multiply(at.w, shift) };
     const hit = hitChild(ctx, templateId, shifted);
     if (hit !== null) {
       // A grid nested in a template reports its own (innermost) cell.
@@ -409,5 +425,5 @@ export function hitTest(doc: BpDocument, pageId: Id, point: Point, options: HitO
     stack: [],
     measure: options.measureText ?? estimateTextSize,
   };
-  return hitList(ctx, page.children, { p: point, s: 1 });
+  return hitList(ctx, page.children, { p: point, s: 1, w: IDENTITY });
 }

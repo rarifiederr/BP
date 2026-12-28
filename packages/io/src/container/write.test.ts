@@ -317,4 +317,20 @@ describe('writeBp document limits (#81)', () => {
     const error = await expectRejection(writeBp(doc, resources), 'too_large', { entry: 'document.json' });
     expect(error.detail).toEqual({ entry: 'document.json' });
   });
+
+  it('rejects a document with a number out of range as invalid_document (#82)', async () => {
+    const { doc, resources } = await withRealResources(sampleDocument());
+    (doc.nodes.n2 as { width: number }).width = 1e308;
+    const error = await expectRejection(writeBp(doc, resources), 'invalid_document', { entry: 'document.json' });
+    expect(error.detail.loadError).toEqual({
+      kind: 'schema',
+      issues: [
+        {
+          path: '/nodes/n2/width',
+          code: 'out_of_range',
+          message: 'expected a number from 0 to 10000000, got 1e+308',
+        },
+      ],
+    });
+  });
 });

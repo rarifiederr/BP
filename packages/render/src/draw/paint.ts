@@ -58,6 +58,19 @@ export function fillSpec(paint: Paint, box: Rect, opacity: number): PaintSpec | 
   return shader === null ? null : { style: 'fill', shader, opacity };
 }
 
+/**
+ * Most dash periods one stroke is drawn with. Skia gives up above about 1,000,000 segments, and far fewer already
+ * stall a frame; dashes that small look solid at any zoom where the whole shape is visible, so the stroke is solid.
+ */
+export const MAX_DASH_SEGMENTS = 10_000;
+
+/** Whether `dash` repeats more than {@link MAX_DASH_SEGMENTS} times along the outline of `box` (its perimeter). */
+function tooManyDashes(dash: readonly number[], box: Rect): boolean {
+  const period = dash.reduce((sum, d) => sum + d, 0);
+  const perimeter = 2 * (Math.abs(box.width) + Math.abs(box.height));
+  return !(perimeter / period <= MAX_DASH_SEGMENTS);
+}
+
 /** A stroke at `width` (the caller doubles it for inside and outside strokes), or `null` when nothing is drawn. */
 export function strokeSpec(stroke: Stroke, box: Rect, opacity: number, width: number): PaintSpec | null {
   if (!stroke.visible || !(width > 0) || !stroke.paint.visible || !(opacity > 0)) {
@@ -67,11 +80,12 @@ export function strokeSpec(stroke: Stroke, box: Rect, opacity: number, width: nu
   if (shader === null) {
     return null;
   }
-  const dash = stroke.dash.some((d) => d > 0)
+  const pattern = stroke.dash.some((d) => d > 0)
     ? stroke.dash.length % 2 === 1
       ? [...stroke.dash, ...stroke.dash]
       : stroke.dash
     : [];
+  const dash = pattern.length > 0 && tooManyDashes(pattern, box) ? [] : pattern;
   return {
     style: 'stroke',
     shader,
