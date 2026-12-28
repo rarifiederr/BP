@@ -1,4 +1,5 @@
 import fc from 'fast-check';
+import { withNullPrototypes } from '../safe-keys';
 import { cloneJson, materializeInstance } from '../symbols';
 import { sequentialIds } from '../ids';
 import {
@@ -829,7 +830,7 @@ export function arbDocument({ maxNodes = 20, maxPages = 3 }: ArbDocumentOptions 
       for (const { id, extra } of instanceOrder) {
         materializeAt(doc, id, extra);
       }
-      return doc;
+      return withNullPrototypes(doc); // as a loaded document
     });
   });
 }

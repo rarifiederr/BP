@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createNode, solidPaint } from './factories';
-import { DOCUMENT_LIMITS, DocumentSchema, NodeSchema, type BpDocument, type DocumentLimit } from './schema';
+import { DOCUMENT_LIMITS, DocumentSchema, NodeSchema, type DocumentLimit } from './schema';
 import { isPathData, PATH_DATA_PATTERN } from './schema/nodes';
 import { deserialize } from './serialize';
 import { sampleDocument } from './testing';
@@ -572,7 +572,7 @@ describe('rejecting early', () => {
 });
 
 describe('a "__proto__" node id in memory', () => {
-  it('stays an own key and touches no prototype', () => {
+  it('is refused and touches no prototype (#83)', () => {
     const doc = sampleDocument();
     const rect = createNode('rectangle', { id: '__proto__' });
     Object.defineProperty(doc.nodes, '__proto__', {
@@ -583,10 +583,9 @@ describe('a "__proto__" node id in memory', () => {
     });
     doc.pages[0]!.children.push('__proto__');
     const result = validateDocument(doc);
-    expect(result.ok ? [] : result.issues).toEqual([]);
-    const nodes = (result as { doc: BpDocument }).doc.nodes;
-    expect(Object.hasOwn(nodes, '__proto__')).toBe(true);
-    expect(Object.getPrototypeOf(nodes)).toBe(Object.prototype);
+    expect(result.ok ? [] : result.issues.map((i) => `${i.code} ${i.path}`)).toEqual([
+      'forbidden_key /nodes/__proto__',
+    ]);
     expect(({} as Raw).type).toBeUndefined();
   });
 });

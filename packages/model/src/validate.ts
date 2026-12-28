@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { findLimitViolation } from './check-limits';
 import type { ValidationIssue } from './errors';
+import { findForbiddenKey, FORBIDDEN_KEY_MESSAGE, withNullPrototypes } from './safe-keys';
 import {
   CELL_KEY_PATTERN,
   describe,
@@ -72,18 +73,36 @@ function toLimitIssue(found: ReturnType<typeof findLimitViolation>): ValidationI
   return found && { path: toPointer(found.path), code: found.code, message: found.message };
 }
 
+/** Longest path, in segments, reported for a forbidden key: its depth is bounded by nothing else. */
+const MAX_PATH_SEGMENTS = 16;
+
+/** The issue for an own `__proto__` member anywhere in `input`, which zod would drop without a word, or null. */
+function forbiddenKeyIssue(input: unknown): ValidationIssue | null {
+  let path = findForbiddenKey(input);
+  if (path === null) {
+    return null;
+  }
+  if (path.length > MAX_PATH_SEGMENTS) {
+    path = [...path.slice(0, MAX_PATH_SEGMENTS - 2), '…', ...path.slice(-1)];
+  }
+  return { path: toPointer(path), code: 'forbidden_key', message: FORBIDDEN_KEY_MESSAGE };
+}
+
 /**
  * Validates an unknown value as a current-version document: shape (zod) first, then
- * {@link checkReferences}. Never repairs anything.
+ * {@link checkReferences}. Never repairs anything. `nodes` and `resources` of the result have no prototype.
  *
  * Over-long input is refused before zod sees it, with that single issue: zod parses every element of a record or array
  * before it looks at the length, so a huge invalid one would collect millions of issues. String lengths are left to the
  * schema.
+ *
+ * An own `__proto__` member at any depth is refused next, also before zod (`forbidden_key`).
  */
 export function validateDocument(input: unknown): ValidationResult {
-  const tooLong = toLimitIssue(findLimitViolation(input, { strings: false, numbers: false }));
-  if (tooLong !== null) {
-    return { ok: false, kind: 'schema', issues: [tooLong] };
+  const refused =
+    toLimitIssue(findLimitViolation(input, { strings: false, numbers: false })) ?? forbiddenKeyIssue(input);
+  if (refused !== null) {
+    return { ok: false, kind: 'schema', issues: [refused] };
   }
   const shape = parseShape(input);
   if (!shape.ok) {
@@ -117,8 +136,7 @@ function parseShape(input: unknown): { ok: true; doc: BpDocument } | { ok: false
   if (!shell.success || issues.length > 0) {
     return { ok: false, issues: issues.slice(0, MAX_ISSUES) };
   }
-  // `fromEntries` defines own properties, so an id such as "__proto__" can't reach a prototype.
-  return { ok: true, doc: { ...shell.data, nodes: Object.fromEntries(entries) } };
+  return { ok: true, doc: withNullPrototypes({ ...shell.data, nodes: Object.fromEntries(entries) }) };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
