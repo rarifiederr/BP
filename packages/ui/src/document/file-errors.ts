@@ -26,7 +26,7 @@ const FORMAT: Readonly<Record<BpFormatErrorCode, string>> = {
   unsupported_resource: 'This file contains an image, video, animation or font in a format that Blank Page can’t read.',
   resource_mismatch: 'This file contains an image, video, animation or font that is damaged.',
   invalid_document: DAMAGED,
-  read_aborted: 'Blank Page couldn’t finish opening this file. It may be too large or too complex.',
+  read_aborted: 'Blank Page couldn’t finish opening this file. It may be too large or too complex. Try again.',
 };
 
 const OPEN_GENERIC = 'Something went wrong while opening the file. Try again, or choose another file.';

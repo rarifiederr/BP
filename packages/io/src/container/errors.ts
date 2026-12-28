@@ -48,7 +48,7 @@ export const BP_ERROR_MESSAGES: Readonly<Record<BpFormatErrorCode, string>> = Ob
   unsupported_resource: DAMAGED,
   resource_mismatch: DAMAGED,
   invalid_document: DAMAGED,
-  read_aborted: "Blank Page couldn't finish opening this file. It may be too large or too complex.",
+  read_aborted: "Blank Page couldn't finish opening this file. It may be too large or too complex. Try again.",
 });
 
 /** The only error `readBp` and `writeBp` reject with. */

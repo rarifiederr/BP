@@ -173,7 +173,7 @@ class BpFormatError extends Error {
 }
 ```
 
-`readBp` and `writeBp` reject only with `BpFormatError`; any other exception is a bug. Draft messages (the Tech Writer reviews the wording in 8c, where they reach the UI): `newer_version`: "This file was made with a newer version of Blank Page. Update Blank Page to open it." `too_large`: "This file is too large to open." `not_a_bp_file`: "This isn't a Blank Page file." Every other code: "This file is damaged and can't be opened." The `code` is the stable contract; messages may change.
+`readBp` and `writeBp` reject only with `BpFormatError`; any other exception is a bug. Draft messages (the Tech Writer reviews the wording in 8c, where they reach the UI): `newer_version`: "This file was made with a newer version of Blank Page. Update Blank Page to open it." `too_large`: "This file is too large to open." `not_a_bp_file`: "This isn't a Blank Page file." `read_aborted`: "Blank Page couldn't finish opening this file. It may be too large or too complex. Try again." Every other code: "This file is damaged and can't be opened." The `code` is the stable contract; messages may change.
 
 ### 8. Files
 

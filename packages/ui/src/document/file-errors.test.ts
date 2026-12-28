@@ -42,8 +42,16 @@ describe('fileErrorMessage', () => {
     ['open', 'newer_version', 'This file was made with a newer version of Blank Page. Update Blank Page to open it.'],
     ['open', 'not_a_bp_file', 'This isn’t a Blank Page file.'],
     ['open', 'too_large', 'This file is too large to open.'],
-    ['open', 'read_aborted', 'Blank Page couldn’t finish opening this file. It may be too large or too complex.'],
-    ['revert', 'read_aborted', 'Blank Page couldn’t finish opening this file. It may be too large or too complex.'],
+    [
+      'open',
+      'read_aborted',
+      'Blank Page couldn’t finish opening this file. It may be too large or too complex. Try again.',
+    ],
+    [
+      'revert',
+      'read_aborted',
+      'Blank Page couldn’t finish opening this file. It may be too large or too complex. Try again.',
+    ],
     [
       'save',
       'too_large',

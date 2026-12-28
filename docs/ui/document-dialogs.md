@@ -146,6 +146,7 @@ Opening and reverting both read a file, so they share one text (a revert says "t
 | `unsupported_resource`    | This file contains an image, video, animation or font in a format that Blank Page can't read.       | This document contains an image, video, animation or font in a format that Blank Page can't save.            |
 | `resource_mismatch`       | This file contains an image, video, animation or font that is damaged.                              | (generic)                                                                                                    |
 | `invalid_document`        | This file is damaged and can't be opened.                                                           | (generic)                                                                                                    |
+| `read_aborted`            | Blank Page couldn't finish opening this file. It may be too large or too complex. Try again.        | (not thrown on save; generic)                                                                                |
 
 For a revert, "can't be opened" is still the right verb for the user: Blank Page reopens the file.
 
