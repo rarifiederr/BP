@@ -371,6 +371,19 @@ Bounded inputs make each node's own math finite. These cases remain:
 
 **Render:** `isRenderableMatrix` (non-finite, singular, above `MAX_WORLD_ENTRY`); 100 nested groups each scaled by 1e4 draw without throwing, the recording backend receives no non-finite number, bounds are `null` (not `NaN`) and hit-testing returns nothing; `parsePathData` stops at a non-finite number; a 1e7 rectangle with dash `[0.001, 0.001]` is recorded without a dash, and a normal dash is kept.
 
+### Settled while implementing #82
+
+Smallest choices made where the note above was silent or didn't fit the code:
+
+- **Ranges as data.** `limits.ts` also exports `NUMBER_RANGES` (one `{ min, max, exclusiveMin?, int? }` per named schema and field-specific range, built from `NUMBER_LIMITS`), `rangeMessage` and `inRange`. `numberIn(range)` in `primitives.ts` builds every number schema from it, and the limit walker reads the same table, so the schema and the walker can't disagree on a value. Integer ranges use `z.int({ abort: true })`, so a value beyond the safe-integer range gets one `out_of_range` issue (with this message), not zod's second one. A fraction stays zod's `invalid_type`.
+- **Exclusive minimums** read `expected a number above 0 and at most <max>, got <value>`.
+- **Path data.** `isPathData` stays a pure format check (it must keep agreeing with `PATH_DATA_PATTERN`, which accepts any magnitude). A separate `pathDataOutOfRange(d)` returns the first number outside ±`maxCoordinate` as written (cut to 40 characters); the schema and the walker both run it after the format check, so a malformed path is only `invalid_format`.
+- **The walker** checks numeric fields by name wherever they appear on a node (as it already did for strings), not per node type; a field a type doesn't have is zod's `unrecognized_keys` anyway. The drift test reads each field's range back from zod's message and pushes the value one past each end.
+- **Renderer.** There is no `nodeWorldMatrix`; `worldTransform` keeps returning a `Matrix`, and `boundsInSpace` returns `null` when its matrix (at any level) isn't renderable, which covers `worldBounds` and `localBounds`. Hit-testing carries the world matrix down with the point and checks it in `toLocal`, so the leaf fast path still rejects by box before allocating. The dash rule counts periods (the sum of the dash pattern, doubled when it has an odd length).
+- **Arbitraries.** `arbNumber`/`arbNonNegative` became `arbInRange(range)`, `arbCoordinate`, `arbLength`, `arbMatrixLinear`, `arbAngle` and `arbSeconds`. Because `fc.double` favors its bounds, generated translations often sit at ±`maxCoordinate`; the `commands` property test pulls them in by half the range so its moves stay valid until commands clamp (follow-up above).
+- **Save message.** `writeBp`'s `invalid_document` gets its own save text in `ui` (`file-errors.ts`): "This document contains a size, position or other value that Blank Page can't save. Undo your last change and try again." (draft for the Tech Writer).
+- **Existing tests whose data changed** (none is about extreme numbers): the `maxTextLength` row splits the over-long text into two runs (one run can't exceed the text limit now), the worst-case path helper lengthens the first number with leading zeros instead of digits, and the rejection rows for number ranges expect `out_of_range` instead of `too_small`/`too_big`.
+
 ## Test approach (#62, Vitest)
 
 - **Arbitraries** (`arbDocument({ maxNodes })`): generate a tree shape first (each new node picks a parent among earlier containers or a page root), then props per type; ids from `sequentialIds`; numbers from `fc.double({ noNaN: true, noDefaultInfinity: true })` with `-0` mapped to `0`; colors from 4 bytes; optional fields either omitted or set, never `undefined`.
