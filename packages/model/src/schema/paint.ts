@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { atMost } from './limits';
 import { ColorSchema, NonNegativeSchema, NumberSchema, PointSchema, ResourceIdSchema, UnitSchema } from './primitives';
 
 /** Gradient stop; `offset` is 0..1 and stops are sorted by offset (checked in checkReferences). */
@@ -21,21 +22,21 @@ export const PaintSchema = z
       visible,
       start: PointSchema,
       end: PointSchema,
-      stops: z.array(GradientStopSchema),
+      stops: z.array(GradientStopSchema).max(...atMost('maxStops')),
     }),
     z.strictObject({
       type: z.literal('radial'),
       visible,
       center: PointSchema,
       radius: PointSchema,
-      stops: z.array(GradientStopSchema),
+      stops: z.array(GradientStopSchema).max(...atMost('maxStops')),
     }),
     z.strictObject({
       type: z.literal('angular'),
       visible,
       center: PointSchema,
       angle: NumberSchema,
-      stops: z.array(GradientStopSchema),
+      stops: z.array(GradientStopSchema).max(...atMost('maxStops')),
     }),
     z.strictObject({ type: z.literal('image'), visible, resourceId: ResourceIdSchema, scaleMode: ScaleModeSchema }),
   ])
@@ -52,7 +53,7 @@ export const StrokeSchema = z
     cap: z.enum(['butt', 'round', 'square']),
     join: z.enum(['miter', 'round', 'bevel']),
     miterLimit: NonNegativeSchema,
-    dash: z.array(NonNegativeSchema),
+    dash: z.array(NonNegativeSchema).max(...atMost('maxDash')),
     dashOffset: NumberSchema,
   })
   .meta({ id: 'Stroke' });
