@@ -154,7 +154,7 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
     "/nodes/bad id: invalid key: expected an id matching [A-Za-z0-9_-]{1,64}, got "bad id"",
   ],
   "layout grid with 0 columns": [
-    "/nodes/n1/grid/layout/columns: Too small: expected number to be >=1",
+    "/nodes/n1/grid/layout/columns: expected a number from 1 to 100, got 0",
   ],
   "layout grid with 1.5 columns": [
     "/nodes/n1/grid/layout/columns: Invalid input: expected int, received number",
@@ -193,10 +193,10 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
     "/nodes/n7/strokes/0/paint/resourceId: resource "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" does not exist",
   ],
   "negative gutter": [
-    "/gridDefaults/layout/gutter: Too small: expected number to be >=0",
+    "/gridDefaults/layout/gutter: expected a number from 0 to 10000000, got -1",
   ],
   "negative repeatGrid gap": [
-    "/nodes/n18/colGap: Too small: expected number to be >=0",
+    "/nodes/n18/colGap: expected a number from 0 to 10000000, got -1",
   ],
   "nested instance copy with a different master": [
     "/nodes/i3/children: copy "i3_i2" uses master "m3", but its source "i2" uses "n12"",
@@ -211,7 +211,7 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
     "/nodes/n9/sides: Invalid input: expected int, received number",
   ],
   "opacity out of range": [
-    "/nodes/n2/opacity: Too big: expected number to be <=1",
+    "/nodes/n2/opacity: expected a number from 0 to 1, got 2",
   ],
   "orphan": [
     "/nodes/lost: node "lost" is not listed by any page or container",
@@ -235,13 +235,13 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
     "/nodes/n2/blendMode: Invalid option: expected one of "normal"|"darken"|"multiply"|"colorBurn"|"lighten"|"screen"|"colorDodge"|"overlay"|"softLight"|"hardLight"|"difference"|"exclusion"|"hue"|"saturation"|"color"|"luminosity"",
   ],
   "polygon with 2 sides": [
-    "/nodes/n9/sides: Too small: expected number to be >=3",
+    "/nodes/n9/sides: expected a number from 3 to 100, got 2",
   ],
   "relative path command": [
     "/nodes/n10/d: expected path data with absolute M/L/C/Q/Z commands, got "M 0 0 l 10 10"",
   ],
   "repeatGrid with 0 columns": [
-    "/nodes/n18/columns: Too small: expected number to be >=1",
+    "/nodes/n18/columns: expected a number from 1 to 1000, got 0",
   ],
   "repeatGrid with 1.5 columns": [
     "/nodes/n18/columns: Invalid input: expected int, received number",
@@ -272,7 +272,7 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
     "/nodes/n13/sourceId: only nodes inside a component instance may have a sourceId",
   ],
   "square grid smaller than 1": [
-    "/gridDefaults/square/size: Too small: expected number to be >=1",
+    "/gridDefaults/square/size: expected a number from 1 to 10000000, got 0.5",
   ],
   "state override prop the target lacks": [
     "/nodes/n12/states/1/overrides/n14/fills: "fills" does not apply to text "n14"",
@@ -329,7 +329,7 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
     "/nodes/n26/resourceId: expected a video resource, but "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is an image",
   ],
   "viewportHeight 0": [
-    "/nodes/n1/viewportHeight: Too small: expected number to be >0",
+    "/nodes/n1/viewportHeight: expected a number above 0 and at most 10000000, got 0",
   ],
   "viewportHeight equal to the height": [
     "/nodes/n1/viewportHeight: viewportHeight 812 must be less than the artboard height 812 (omit it when the artboard doesn't scroll)",
@@ -344,7 +344,7 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
     "/nodes/n2/opacity: Invalid input: expected number, received string",
   ],
   "zero-length text run": [
-    "/nodes/n5/runs/0/length: Too small: expected number to be >0",
+    "/nodes/n5/runs/0/length: expected a number from 1 to 1048576, got 0",
   ],
 }
 `;

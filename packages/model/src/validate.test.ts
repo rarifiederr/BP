@@ -118,7 +118,7 @@ const CASES: Case[] = [
     name: 'opacity out of range',
     mutate: (d) => (node(d, 'n2').opacity = 2),
     kind: 'schema',
-    issues: [['/nodes/n2/opacity', 'too_big']],
+    issues: [['/nodes/n2/opacity', 'out_of_range']],
   },
   {
     name: 'matrix with 5 entries',
@@ -130,7 +130,7 @@ const CASES: Case[] = [
     name: 'polygon with 2 sides',
     mutate: (d) => (node(d, 'n9').sides = 2),
     kind: 'schema',
-    issues: [['/nodes/n9/sides', 'too_small']],
+    issues: [['/nodes/n9/sides', 'out_of_range']],
   },
   {
     name: 'non-integer polygon sides',
@@ -178,7 +178,7 @@ const CASES: Case[] = [
     name: 'zero-length text run',
     mutate: (d) => (node(d, 'n5').runs[0].length = 0),
     kind: 'schema',
-    issues: [['/nodes/n5/runs/0/length', 'too_small']],
+    issues: [['/nodes/n5/runs/0/length', 'out_of_range']],
   },
   {
     name: 'JSON Pointer escaping of "/" and "~" in keys',
@@ -380,7 +380,7 @@ const CASES: Case[] = [
     name: 'repeatGrid with 0 columns',
     mutate: (d) => (node(d, 'n18').columns = 0),
     kind: 'schema',
-    issues: [['/nodes/n18/columns', 'too_small']],
+    issues: [['/nodes/n18/columns', 'out_of_range']],
   },
   {
     name: 'repeatGrid with 1.5 columns',
@@ -392,7 +392,7 @@ const CASES: Case[] = [
     name: 'negative repeatGrid gap',
     mutate: (d) => (node(d, 'n18').colGap = -1),
     kind: 'schema',
-    issues: [['/nodes/n18/colGap', 'too_small']],
+    issues: [['/nodes/n18/colGap', 'out_of_range']],
   },
   {
     name: 'malformed cell key',
@@ -701,7 +701,7 @@ const CASES: Case[] = [
     name: 'viewportHeight 0',
     mutate: (d) => (node(d, 'n1').viewportHeight = 0),
     kind: 'schema',
-    issues: [['/nodes/n1/viewportHeight', 'too_small']],
+    issues: [['/nodes/n1/viewportHeight', 'out_of_range']],
   },
   {
     name: 'guide with a diagonal orientation',
@@ -719,7 +719,7 @@ const CASES: Case[] = [
     name: 'layout grid with 0 columns',
     mutate: (d) => (node(d, 'n1').grid.layout.columns = 0),
     kind: 'schema',
-    issues: [['/nodes/n1/grid/layout/columns', 'too_small']],
+    issues: [['/nodes/n1/grid/layout/columns', 'out_of_range']],
   },
   {
     name: 'layout grid with 1.5 columns',
@@ -731,13 +731,13 @@ const CASES: Case[] = [
     name: 'negative gutter',
     mutate: (d) => (d.gridDefaults.layout.gutter = -1),
     kind: 'schema',
-    issues: [['/gridDefaults/layout/gutter', 'too_small']],
+    issues: [['/gridDefaults/layout/gutter', 'out_of_range']],
   },
   {
     name: 'square grid smaller than 1',
     mutate: (d) => (d.gridDefaults.square.size = 0.5),
     kind: 'schema',
-    issues: [['/gridDefaults/square/size', 'too_small']],
+    issues: [['/gridDefaults/square/size', 'out_of_range']],
   },
   {
     name: 'color asset with a named color',

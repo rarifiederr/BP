@@ -6,7 +6,7 @@ import {
   describe,
   DocumentSchema,
   isContainer,
-  MAX_GRID_CELLS,
+  NUMBER_LIMITS,
   NODE_KEYS,
   NodeIdSchema,
   NodeSchema,
@@ -60,15 +60,16 @@ function escapeSegment(segment: string): string {
 export const DocumentShellSchema = DocumentSchema.extend({ nodes: z.record(NodeIdSchema, z.unknown()) });
 
 /**
- * The first document limit (`DOCUMENT_LIMITS`) that `doc` breaks, or null. One O(nodes) walk without zod, for writers,
- * so they never produce a document that {@link validateDocument} refuses.
+ * The first document limit (`DOCUMENT_LIMITS`, code `limit_exceeded`) or number range (`NUMBER_LIMITS`, code
+ * `out_of_range`) that `doc` breaks, or null. One O(nodes) walk without zod, for writers, so they never produce a
+ * document that {@link validateDocument} refuses.
  */
 export function checkDocumentLimits(doc: BpDocument): ValidationIssue | null {
   return toLimitIssue(findLimitViolation(doc));
 }
 
 function toLimitIssue(found: ReturnType<typeof findLimitViolation>): ValidationIssue | null {
-  return found && { path: toPointer(found.path), code: 'limit_exceeded', message: found.message };
+  return found && { path: toPointer(found.path), code: found.code, message: found.message };
 }
 
 /**
@@ -80,7 +81,7 @@ function toLimitIssue(found: ReturnType<typeof findLimitViolation>): ValidationI
  * schema.
  */
 export function validateDocument(input: unknown): ValidationResult {
-  const tooLong = toLimitIssue(findLimitViolation(input, { strings: false }));
+  const tooLong = toLimitIssue(findLimitViolation(input, { strings: false, numbers: false }));
   if (tooLong !== null) {
     return { ok: false, kind: 'schema', issues: [tooLong] };
   }
@@ -147,6 +148,9 @@ function fromZodIssues(zodIssues: readonly z.core.$ZodIssue[], prefix: readonly 
     const limit = limitMessage(iss.code === 'invalid_key' ? iss.issues[0] : iss);
     if (limit !== undefined) {
       out.push({ path: toPointer(path), code: 'limit_exceeded', message: limit });
+    } else if ((iss.code === 'too_big' || iss.code === 'too_small') && isNumberOrigin(iss.origin)) {
+      // The schema's own message (`numberIn`) names the range and the value.
+      out.push({ path: toPointer(path), code: 'out_of_range', message: iss.message });
     } else if (iss.code === 'invalid_key') {
       out.push({
         path: toPointer(path),
@@ -159,6 +163,8 @@ function fromZodIssues(zodIssues: readonly z.core.$ZodIssue[], prefix: readonly 
   }
   return out.slice(0, MAX_ISSUES);
 }
+
+const isNumberOrigin = (origin: string): boolean => origin === 'number' || origin === 'int';
 
 /** For the `too_big` of a string or array length (not an exact length, not a number), its bounded message. */
 function limitMessage(iss: z.core.$ZodIssue | undefined): string | undefined {
@@ -544,11 +550,11 @@ export const PLACEMENT_CHECKS: readonly PlacementCheck[] = [
   {
     code: 'grid_too_large',
     check: (node) =>
-      node.type === 'repeatGrid' && node.columns * node.rows > MAX_GRID_CELLS
+      node.type === 'repeatGrid' && node.columns * node.rows > NUMBER_LIMITS.maxGridCells
         ? [
             problem(
               [],
-              `${node.columns} columns × ${node.rows} rows = ${node.columns * node.rows} cells, more than ${MAX_GRID_CELLS}`,
+              `${node.columns} columns × ${node.rows} rows = ${node.columns * node.rows} cells, more than ${NUMBER_LIMITS.maxGridCells}`,
             ),
           ]
         : [],
