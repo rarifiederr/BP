@@ -236,8 +236,36 @@ export const LineSchema = z
 
 const NUM = '-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?';
 const SEGMENT = `(?:M ${NUM} ${NUM}|L ${NUM} ${NUM}|C ${NUM}(?: ${NUM}){5}|Q ${NUM}(?: ${NUM}){3}|Z)`;
-/** Absolute `M L C Q Z` commands only, single spaces, starting with M (or empty). */
+/**
+ * Absolute `M L C Q Z` commands only, single spaces, starting with M (or empty). This is the format's definition (it is
+ * the JSON Schema `pattern`); {@link isPathData} is what validates, because no engine can be trusted to run it on long
+ * data: V8 throws a `RangeError` around 10M characters, and JavaScriptCore silently fails to match from about 260k.
+ */
 export const PATH_DATA_PATTERN = new RegExp(`^(?:M ${NUM} ${NUM}(?: ${SEGMENT})*)?$`);
+
+const PATH_HEAD = new RegExp(`M ${NUM} ${NUM}`, 'y');
+const PATH_NEXT = new RegExp(` ${SEGMENT}`, 'y');
+
+/**
+ * {@link PATH_DATA_PATTERN}, matched one segment at a time, so the engine's backtracking memory doesn't grow with the
+ * length. Taking each segment greedily is exact: whatever follows a shorter number can't start the next segment.
+ */
+export function isPathData(d: string): boolean {
+  if (d === '') {
+    return true;
+  }
+  PATH_HEAD.lastIndex = 0;
+  if (!PATH_HEAD.test(d)) {
+    return false;
+  }
+  for (let at = PATH_HEAD.lastIndex; at < d.length; at = PATH_NEXT.lastIndex) {
+    PATH_NEXT.lastIndex = at;
+    if (!PATH_NEXT.test(d)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export const PathSchema = z
   .strictObject({
@@ -247,9 +275,18 @@ export const PathSchema = z
     d: z
       .string()
       .max(...atMost('maxPathDataLength'))
-      .regex(PATH_DATA_PATTERN, {
-        error: (iss) => `expected path data with absolute M/L/C/Q/Z commands, got ${describe(iss.input)}`,
-      }),
+      .check((ctx) => {
+        if (!isPathData(ctx.value)) {
+          ctx.issues.push({
+            code: 'invalid_format',
+            format: 'regex',
+            pattern: String(PATH_DATA_PATTERN),
+            input: ctx.value,
+            message: `expected path data with absolute M/L/C/Q/Z commands, got ${describe(ctx.value)}`,
+          });
+        }
+      })
+      .meta({ pattern: PATH_DATA_PATTERN.source }),
     fillRule: z.enum(['nonzero', 'evenodd']),
   })
   .meta({ id: 'Path' });

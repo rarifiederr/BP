@@ -264,30 +264,31 @@ packages/model/fixtures/v1/          version fixtures      packages/model/schema
 
 Every string, array and record that can grow without bound has a cap, sized so that no realistic document is rejected. They are a second line of defense behind the byte caps and the read worker's timeout (ADR 0012). `DOCUMENT_LIMITS` (`packages/model/src/schema/limits.ts`) is the single table; it isn't configurable, because it is part of what a valid document is. **Rule:** every non-exact string or array `.max()` in the schema is a document limit (a test walks the JSON Schema).
 
-| Limit                                                        | Value                 | Note                                             |
-| ------------------------------------------------------------ | --------------------- | ------------------------------------------------ |
-| Keys of `nodes`; id lists (`children`, `gaps`, `components`) | 500,000               | 25× the #55 budget.                              |
-| Keys of `resources`                                          | 10,000                | Equals `io`'s `maxEntries`.                      |
-| `pages`                                                      | 1,000                 |                                                  |
-| `name` (node, page, asset, flow, symbol state)               | 4,096                 |                                                  |
-| `text` (node and overrides)                                  | 1,048,576             |                                                  |
-| `runs`                                                       | 100,000               |                                                  |
-| Path `d`                                                     | 2,097,152             | Keeps `PATH_DATA_PATTERN` under the regex stack. |
-| `fontFamily`, `fontStyle` / `mime`                           | 256 / 255             | RFC 6838 for `mime`.                             |
-| `trigger.key` / `trigger.utterance`                          | 64 / 1,024            |                                                  |
-| `stops` / `dash`                                             | 1,000 / 64            |                                                  |
-| `fills`, `strokes`, `effects` (node and override)            | 100 each              |                                                  |
-| `interactions` per node                                      | 100                   |                                                  |
-| `guides` (page, artboard)                                    | 10,000                |                                                  |
-| `states` per master                                          | 1,000                 |                                                  |
-| `assets.colors`, `assets.characterStyles`                    | 10,000 each           |                                                  |
-| `flows`                                                      | 1,000                 |                                                  |
-| `pluginData`: plugin id / inner key / value                  | 256 / 256 / 1,048,576 | Provisional until #53.                           |
+| Limit                                                        | Value                 | Note                         |
+| ------------------------------------------------------------ | --------------------- | ---------------------------- |
+| Keys of `nodes`; id lists (`children`, `gaps`, `components`) | 500,000               | 25× the #55 budget.          |
+| Keys of `resources`                                          | 10,000                | Equals `io`'s `maxEntries`.  |
+| `pages`                                                      | 1,000                 |                              |
+| `name` (node, page, asset, flow, symbol state)               | 4,096                 |                              |
+| `text` (node and overrides)                                  | 1,048,576             |                              |
+| `runs`                                                       | 100,000               |                              |
+| Path `d`                                                     | 2,097,152             | About 68,000 cubic segments. |
+| `fontFamily`, `fontStyle` / `mime`                           | 256 / 255             | RFC 6838 for `mime`.         |
+| `trigger.key` / `trigger.utterance`                          | 64 / 1,024            |                              |
+| `stops` / `dash`                                             | 1,000 / 64            |                              |
+| `fills`, `strokes`, `effects` (node and override)            | 100 each              |                              |
+| `interactions` per node                                      | 100                   |                              |
+| `guides` (page, artboard)                                    | 10,000                |                              |
+| `states` per master                                          | 1,000                 |                              |
+| `assets.colors`, `assets.characterStyles`                    | 10,000 each           |                              |
+| `flows`                                                      | 1,000                 |                              |
+| `pluginData`: plugin id / inner key / value                  | 256 / 256 / 1,048,576 | Provisional until #53.       |
 
 String lengths are Unicode code points, which is what zod and JSON Schema `maxLength` count. Ids, colors, resource ids and cell keys are bounded by their patterns. Other records (`overrides`, `overridden`, cell overrides) aren't capped yet.
 
 - A broken limit is a `schema` issue with code `limit_exceeded`. `checkDocumentLimits(doc)` finds one without zod, for writers.
 - zod parses every element of a record or array before it checks the length, so `validateDocument` first walks the raw input for record and array sizes, and returns the single `limit_exceeded` issue without running zod.
+- Path data is matched one segment at a time (`isPathData`), not with the single `PATH_DATA_PATTERN`, which stays as the JSON Schema `pattern`: on long data V8 throws `RangeError` (~10M characters) and JavaScriptCore (WebKit) silently fails to match valid data (from about 260k).
 - It then parses the document with its nodes left as `unknown`, and node by node, stopping at 50 issues. The order of issues is shell first.
 
 ## Test approach (#62, Vitest)

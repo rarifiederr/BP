@@ -1,7 +1,9 @@
+import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createNode, solidPaint } from './factories';
 import { DOCUMENT_LIMITS, DocumentSchema, NodeSchema, type BpDocument, type DocumentLimit } from './schema';
+import { isPathData, PATH_DATA_PATTERN } from './schema/nodes';
 import { deserialize } from './serialize';
 import { sampleDocument } from './testing';
 import { checkDocumentLimits, DocumentShellSchema, MAX_ISSUES, toPointer, validateDocument } from './validate';
@@ -603,5 +605,31 @@ describe('path data', () => {
   it('returns limit_exceeded for 20M characters instead of throwing', () => {
     const result = deserialize(withPath(pathData(20_000_000)));
     expect(result).toMatchObject({ ok: false, error: { kind: 'schema', issues: [{ code: 'limit_exceeded' }] } });
+  });
+});
+
+describe('isPathData', () => {
+  // Long data is what the single pattern can't be trusted with; on short strings the two must agree.
+  const token = fc.constantFrom('M', 'L', 'C', 'Q', 'Z', ' ', ' ', ' ', '0', '12', '-', '.', 'e', '+', 'x', '\n');
+  const number = fc.constantFrom('0', '-1', '1.5', '2e3', '3e-1', '4.25e+10', '.5', '1.', '-');
+  const segment = fc
+    .tuple(fc.constantFrom('M', 'L', 'C', 'Q', 'Z', 'm'), fc.array(number, { maxLength: 7 }))
+    .map(([command, numbers]) => [command, ...numbers].join(' '));
+
+  it.each([
+    ['tokens', fc.array(token, { maxLength: 30 }).map((t) => t.join(''))],
+    ['segments', fc.array(segment, { maxLength: 6 }).map((t) => t.join(' '))],
+    ['M then segments', fc.array(segment, { maxLength: 6 }).map((t) => ['M 1 2', ...t].join(' '))],
+  ])('agrees with PATH_DATA_PATTERN (%s)', (_, strings) => {
+    const agrees = fc.property(strings, (d) => isPathData(d) === PATH_DATA_PATTERN.test(d));
+    expect(() => fc.assert(agrees, { numRuns: 3000, seed: 81 })).not.toThrow();
+  });
+
+  it.each(['', 'M 0 0', 'M 0 0 Z M 1 1 L 2 2', 'M 0 0 Q 1 1 2 2 C 1 1 2 2 3 3'])('accepts %j', (d) => {
+    expect(isPathData(d)).toBe(true);
+  });
+
+  it.each([' ', 'L 0 0', 'M 0', 'M 0 0 ', 'M 0 0  L 1 1', 'M 0 0 L 1 1 x', 'xM 0 0'])('rejects %j', (d) => {
+    expect(isPathData(d)).toBe(false);
   });
 });

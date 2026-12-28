@@ -14,7 +14,7 @@ export const DOCUMENT_LIMITS = Object.freeze({
   /** A text node's `text`, and the `text` of symbol-state and repeat-grid cell overrides. */
   maxTextLength: 1_048_576,
   maxRuns: 100_000,
-  /** Path `d`. Also keeps `PATH_DATA_PATTERN` away from the regex engine's stack limit (~10M characters on V8). */
+  /** Path `d`. About 68,000 cubic segments. */
   maxPathDataLength: 2_097_152,
   /** `fontFamily` and `fontStyle`. */
   maxFontLength: 256,
