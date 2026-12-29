@@ -1,4 +1,12 @@
-import { createNode, isContainer, type BpDocument, type IdGenerator, type Node, type NodeId } from '@bp/model';
+import {
+  createNode,
+  isContainer,
+  NUMBER_LIMITS,
+  type BpDocument,
+  type IdGenerator,
+  type Node,
+  type NodeId,
+} from '@bp/model';
 import fc from 'fast-check';
 import { coreCommands } from '../builtins';
 import { CommandError, type Command } from '../command';
@@ -46,6 +54,12 @@ export type Step =
   | { kind: 'noop' }
   | { kind: 'fail' };
 
+/** Mostly small moves; sometimes one wider than the whole coordinate range, so that the clamp is exercised. */
+const arbDelta = fc.oneof(
+  { arbitrary: fc.integer({ min: -50, max: 50 }), weight: 9 },
+  { arbitrary: fc.constantFrom(-3 * NUMBER_LIMITS.maxCoordinate, 3 * NUMBER_LIMITS.maxCoordinate), weight: 1 },
+);
+
 export const arbStep = (): fc.Arbitrary<Step> =>
   fc.oneof(
     {
@@ -62,8 +76,8 @@ export const arbStep = (): fc.Arbitrary<Step> =>
       arbitrary: fc.record({
         kind: fc.constant('move' as const),
         picks: fc.array(fc.nat(), { minLength: 1, maxLength: 4 }),
-        dx: fc.integer({ min: -50, max: 50 }),
-        dy: fc.integer({ min: -50, max: 50 }),
+        dx: arbDelta,
+        dy: arbDelta,
       }),
       weight: 4,
     },
