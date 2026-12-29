@@ -630,12 +630,11 @@ describe('error contract (System Architect review of #142)', () => {
     expect(error.cause).toBeInstanceOf(Error);
   });
 
-  it('rejects a deeply nested document.json with a BpFormatError', async () => {
+  it('rejects a deeply nested document.json as invalid_document, not with a RangeError', async () => {
     const depth = 200_000;
-    const error: unknown = await readBp(await build({ document: '['.repeat(depth) + ']'.repeat(depth) })).catch(
-      (e: unknown) => e,
-    );
-    expect(error).toBeInstanceOf(BpFormatError);
+    const zip = await build({ document: '['.repeat(depth) + ']'.repeat(depth) });
+    const error = await expectRejection(readBp(zip), 'invalid_document', { entry: 'document.json' });
+    expect(error.detail.loadError?.kind).toBe('json');
   });
 });
 

@@ -306,10 +306,9 @@ does. With `rejectProtoKey`, parsing throws `RangeError: Maximum call stack size
 (2,319 arrays or 2,318 objects on Node's main thread; the exact depth depends on the engine and the thread's stack
 size). `deserialize` catches it, so `readBp` rejects with `invalid_document` and
 `loadError: { kind: 'json', message: 'Maximum call stack size exceeded' }`. In the manifest it is `corrupt` (the "error
-contract" tests in `read.test.ts`). For `document.json` that test asserts only a `BpFormatError`; pinning the exact code
-and `loadError.kind` is part of #247. It is never an uncaught exception. Below that depth, nesting does no harm: the
-format is normalized, strict objects reject unknown keys without looking inside them, the limit walk follows only the
-schema's fixed fields, and `findForbiddenKey` is iterative.
+contract" tests in `read.test.ts`, which pin both). It is never an uncaught exception. Below that depth, nesting does no
+harm: the format is normalized, strict objects reject unknown keys without looking inside them, the limit walk follows
+only the schema's fixed fields, and `findForbiddenKey` is iterative.
 
 **zod can still throw (#235).** Some containers under their caps let zod collect more than about 120,000 issues, and zod
 merges them with a spread that overflows the stack. `deserialize` then throws a `RangeError` instead of returning
@@ -343,9 +342,8 @@ callers of `deserialize` and `validateDocument` (the private `check()` inside `c
   `packages/io/src/container/errors.ts`).
 - Dialogs show only a message chosen by the error code (`file-errors.ts`). The console gets the `code` and `detail`,
   never the error object or its `cause` (`runtime.ts`, `recovery.ts`).
-- **Gap:** the `message` of a `json` load error is the engine's own `SyntaxError` text, and V8 quotes a few characters
-  of the input in it without escaping them (checked: BEL, ESC and U+2028 come through). It is short and reaches only the
-  console, in `detail.loadError`, never a dialog. Tracked in #247.
+- The `message` of a `json` load error is the engine's own `SyntaxError` text, which in V8 quotes a few characters of the
+  input raw. `deserialize` cuts it to 200 characters plus `…` and escapes it the same way as paths.
 
 ### 5.8 Open findings and accepted risks for loading
 
@@ -355,23 +353,21 @@ Open:
 - #243: a node with id `constructor` loads, but undoing an edit inside it throws (Immer refuses the path), which leaves
   the history out of step with the document. #96 item 1 proposes refusing `Object.prototype` names in `IdSchema`, which
   would also close this.
-- #247: the engine's unescaped `SyntaxError` excerpt in `json` load errors (§5.7).
 - #143 (zip reader, §5.3), #229 and #230 (read worker, §5.1).
 - A schema-valid document can still make the renderer do too much work or trap CanvasKit: see Renderer in §6.
 
 Accepted, as described above: the main-thread fallback where there are no workers (§5.1); everything in memory up to the
 limits (§5.2); the zip parser's leniency (§5.3); hashes that show consistency, not origin (§5.3); resource types checked
-by magic bytes only (§5.6); the unescaped engine excerpt in `json` load errors, console only, accepted for now (#247,
-§5.7).
+by magic bytes only (§5.6).
 
 ## 6. Open findings by area
 
-| Area             | Issues                                         |
-| ---------------- | ---------------------------------------------- |
-| `.bp` loading    | #143, #229, #230, #235, #243, #247, #96 item 1 |
-| Desktop file IPC | #147                                           |
-| Recent files     | #198 items 1 and 2, #204                       |
-| Recovery         | #190, #192                                     |
-| Native menu bar  | #166                                           |
-| Renderer         | #101, #111, #115, #118, #240                   |
-| Process and CI   | #68, #94, #186                                 |
+| Area             | Issues                                   |
+| ---------------- | ---------------------------------------- |
+| `.bp` loading    | #143, #229, #230, #235, #243, #96 item 1 |
+| Desktop file IPC | #147                                     |
+| Recent files     | #198 items 1 and 2, #204                 |
+| Recovery         | #190, #192                               |
+| Native menu bar  | #166                                     |
+| Renderer         | #101, #111, #115, #118, #240             |
+| Process and CI   | #68, #94, #186                           |

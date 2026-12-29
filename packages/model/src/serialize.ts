@@ -2,9 +2,20 @@ import type { LoadError } from './errors';
 import { migrate } from './migrate';
 import { rejectProtoKey } from './safe-keys';
 import { SCHEMA_VERSION, type BpDocument } from './schema';
-import { validateDocument } from './validate';
+import { escapeControlChars, validateDocument } from './validate';
 
 export type DeserializeResult = { ok: true; doc: BpDocument; migratedFrom?: number } | { ok: false; error: LoadError };
+
+/** Longest engine error text kept in a `json` load error (+ `…`); V8's own messages are shorter. */
+export const MAX_JSON_ERROR_LENGTH = 200;
+
+/** The engine's `SyntaxError` text quotes the input raw, so it is bounded and escaped like other echoed values. */
+function jsonErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return escapeControlChars(
+    message.length > MAX_JSON_ERROR_LENGTH ? message.slice(0, MAX_JSON_ERROR_LENGTH) + '…' : message,
+  );
+}
 
 /**
  * Canonical JSON: object keys sorted by UTF-16 code unit at every level, arrays in order,
@@ -69,7 +80,7 @@ export function deserialize(json: string): DeserializeResult {
   try {
     raw = JSON.parse(json, rejectProtoKey);
   } catch (e) {
-    return { ok: false, error: { kind: 'json', message: e instanceof Error ? e.message : String(e) } };
+    return { ok: false, error: { kind: 'json', message: jsonErrorMessage(e) } };
   }
   const migrated = migrate(raw);
   if (!migrated.ok) {
