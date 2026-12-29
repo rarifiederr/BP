@@ -1,5 +1,6 @@
 import type { LoadError } from './errors';
 import { migrate } from './migrate';
+import { rejectProtoKey } from './safe-keys';
 import { SCHEMA_VERSION, type BpDocument } from './schema';
 import { validateDocument } from './validate';
 
@@ -57,17 +58,6 @@ function write(value: unknown, newline: string): string {
 /** Document → canonical JSON (compact by default; `pretty` = 2-space indent, used for fixtures). */
 export function serialize(doc: BpDocument, opts: { pretty?: boolean } = {}): string {
   return canonicalStringify(doc, opts.pretty ?? false);
-}
-
-/**
- * A `"__proto__"` member would be dropped silently by zod's record parsing (and is a
- * prototype-pollution vector for any consumer), so it is rejected outright.
- */
-function rejectProtoKey(key: string, value: unknown): unknown {
-  if (key === '__proto__') {
-    throw new SyntaxError('the key "__proto__" is not allowed');
-  }
-  return value;
 }
 
 /**

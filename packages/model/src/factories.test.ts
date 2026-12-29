@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createDocument, createNode, createPage } from './factories';
+import { withNullPrototypes } from './safe-keys';
 import { randomIds, sequentialIds } from './ids';
 import { NODE_TYPES, NodeSchema, type NodeType } from './schema';
 import { validateDocument } from './validate';
@@ -27,13 +28,15 @@ describe('ids', () => {
 describe('factories', () => {
   it('createDocument makes a valid document with one empty page', () => {
     const doc = createDocument(sequentialIds('d'));
-    expect(doc).toStrictEqual({
-      schemaVersion: 1,
-      id: 'd1',
-      pages: [{ id: 'd2', name: 'Page 1', children: [] }],
-      nodes: {},
-      resources: {},
-    });
+    expect(doc).toStrictEqual(
+      withNullPrototypes({
+        schemaVersion: 1,
+        id: 'd1',
+        pages: [{ id: 'd2', name: 'Page 1', children: [] }],
+        nodes: {},
+        resources: {},
+      }),
+    );
     expect(validateDocument(doc).ok).toBe(true);
   });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { withNullPrototypes } from './safe-keys';
 import { createNode } from './factories';
 import { sequentialIds } from './ids';
 import type { BpDocument, Node } from './schema';
@@ -16,7 +17,7 @@ function add(doc: BpDocument, node: Node): void {
 describe('materializeInstance', () => {
   it('copies the master subtree with new ids and sourceIds, leaving the document untouched', () => {
     const doc = sampleDocument();
-    const before = cloneJson(doc);
+    const before = withNullPrototypes(cloneJson(doc));
     const result = materializeInstance(doc, 'n12', 'x1', prefixed('x1'));
     expect(doc).toStrictEqual(before);
     expect(result.children).toEqual(['x1_n13', 'x1_n14']);

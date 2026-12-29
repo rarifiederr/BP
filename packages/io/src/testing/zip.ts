@@ -1,5 +1,12 @@
 // Test-only helpers for building valid and hostile `.bp` zips (ADR 0012, Tests). Not exported from index.ts.
-import { deserialize, SCHEMA_VERSION, serialize, type BpDocument, type ResourceId } from '@bp/model';
+import {
+  withNullPrototypes,
+  deserialize,
+  SCHEMA_VERSION,
+  serialize,
+  type BpDocument,
+  type ResourceId,
+} from '@bp/model';
 import { zipSync, type ZipOptions } from 'fflate';
 import { sha256Hex } from '../container/hash';
 import { DOCUMENT_PATH, FORMAT_VERSION, MANIFEST_PATH } from '../container/manifest';
@@ -55,7 +62,7 @@ export async function withRealResources(
   doc: BpDocument,
   seed = 0,
 ): Promise<{ doc: BpDocument; resources: Map<ResourceId, Uint8Array> }> {
-  const copy = structuredClone(doc);
+  const copy = withNullPrototypes(structuredClone(doc));
   const renames = new Map<string, string>();
   const resources = new Map<ResourceId, Uint8Array>();
   let i = 0;
