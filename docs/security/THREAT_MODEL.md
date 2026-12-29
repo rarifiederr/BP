@@ -27,14 +27,14 @@ code on 2026-12-28. The #80 follow-ups #81 to #84 are closed; what is still open
 
 ## 3. Trust boundaries
 
-| Boundary                     | Rule                                                                                                                                                                                                                     | Based on       |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------- |
-| Document bytes → `io`        | Untrusted: read in a worker with a time limit, size-limited before anything is inflated or parsed, and validated in full before anything is built from them (§5).                                                        | ADR 0012, 0002 |
-| Page → Rust (Tauri IPC)      | The page is treated as possibly hijacked. It never names a path: files are reached by grant ids that only native dialogs shown in Rust (and the recent files store, §4) create. Every argument is bounded and validated. | ADR 0013, 0018 |
-| Rust → page                  | Replies are validated in `@bp/platform` like any other untrusted record before the UI uses them.                                                                                                                         | ADR 0021, 0022 |
-| App data on disk → Rust      | Stored files (recovery copies, `recent.txt`) are untrusted input: read with a size cap, parsed strictly, a bad record skipped.                                                                                           | ADR 0021, 0022 |
-| Browser storage → page (web) | IndexedDB records are untrusted: validated on read, a bad record deleted.                                                                                                                                                | ADR 0021, 0022 |
-| Capability and CSP           | Least privilege in `apps/desktop/src-tauri/capabilities/default.json` (no `core:default`, `fs:*` or `dialog:*`); CSP in `tauri.conf.json` with `script-src 'self' 'wasm-unsafe-eval'` and no remote origins.             | ADR 0013, #156 |
+| Boundary                     | Rule                                                                                                                                                                                                                     | Based on            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| Document bytes → `io`        | Untrusted: read in a worker with a time limit, each entry size-limited before it is inflated, and validated in full before anything is built from them (§5).                                                             | ADR 0012, 0002, #85 |
+| Page → Rust (Tauri IPC)      | The page is treated as possibly hijacked. It never names a path: files are reached by grant ids that only native dialogs shown in Rust (and the recent files store, §4) create. Every argument is bounded and validated. | ADR 0013, 0018      |
+| Rust → page                  | Replies are validated in `@bp/platform` like any other untrusted record before the UI uses them.                                                                                                                         | ADR 0021, 0022      |
+| App data on disk → Rust      | Stored files (recovery copies, `recent.txt`) are untrusted input: read with a size cap, parsed strictly, a bad record skipped.                                                                                           | ADR 0021, 0022      |
+| Browser storage → page (web) | IndexedDB records are untrusted: validated on read, a bad record deleted.                                                                                                                                                | ADR 0021, 0022      |
+| Capability and CSP           | Least privilege in `apps/desktop/src-tauri/capabilities/default.json` (no `core:default`, `fs:*` or `dialog:*`); CSP in `tauri.conf.json` with `script-src 'self' 'wasm-unsafe-eval'` and no remote origins.             | ADR 0013, #156      |
 
 ### 3.1 Planned boundaries (not built yet)
 
@@ -144,13 +144,13 @@ lost update costs one entry, never a corrupt file (the write is atomic).
 ## 5. Opening a `.bp` file (ADR 0012, ADR 0002)
 
 A `.bp` file is a zip holding `manifest.json`, `document.json` and `resources/<sha256>` (ADR 0012 §1). The file may come
-from anyone, so this is the main attack surface. This section records what the code does today, in order. Any change to
-`packages/io/src/container/`, to `serialize.ts`, `safe-keys.ts`, `validate.ts` or `check-limits.ts` in
-`packages/model/src/`, or to `packages/model/src/schema/`, needs a Security review.
+from anyone, so this is the main attack surface. This section records what the code does today; §5.2 gives the order of
+the steps. Any change to `packages/io/src/container/`, to `serialize.ts`, `safe-keys.ts`, `validate.ts` or
+`check-limits.ts` in `packages/model/src/`, or to `packages/model/src/schema/`, needs a Security review.
 
 ### 5.1 Where it runs
 
-- Open, Open Recent, Revert and a recovery restore all read through `createWorkerReader`
+- Open, Open Recent, Revert to Saved and a recovery restore all read through `createWorkerReader`
   (`packages/ui/src/document/read-worker/worker-reader.ts`, #81, PR #228). Each read gets a new module Web Worker that
   runs `readBp`, and the worker is ended on every way out.
 - After `READ_TIMEOUT_MS` (30 s) the read fails with `read_aborted` (`aborted: 'timeout'`) and the worker is terminated:
@@ -169,19 +169,35 @@ from anyone, so this is the main attack surface. This section records what the c
 
 `DEFAULT_LIMITS` in `packages/io/src/container/limits.ts`. The app never overrides them; only tests do.
 
-| Limit              | Value                                                    |
-| ------------------ | -------------------------------------------------------- |
-| `maxFileBytes`     | 1 GiB                                                    |
-| `maxEntries`       | 10,000 (every entry, ignored ones included)              |
-| `maxManifestBytes` | 1 MiB                                                    |
-| `maxDocumentBytes` | 128 MiB                                                  |
-| `maxResourceBytes` | image 64 MiB, video 512 MiB, Lottie 32 MiB, font 32 MiB  |
-| `maxTotalBytes`    | 1 GiB, the sum of the declared sizes of all entries      |
-| `maxRatio`         | 200, for deflated entries over 1 MiB (`ratioFloorBytes`) |
+| Limit              | Value                                                                      |
+| ------------------ | -------------------------------------------------------------------------- |
+| `maxFileBytes`     | 1 GiB                                                                      |
+| `maxEntries`       | 10,000 (every entry, ignored ones included)                                |
+| `maxManifestBytes` | 1 MiB                                                                      |
+| `maxDocumentBytes` | 128 MiB                                                                    |
+| `maxResourceBytes` | image 64 MiB, video 512 MiB, Lottie 32 MiB, font 32 MiB (see step 4 below) |
+| `maxTotalBytes`    | 1 GiB, the sum of the declared sizes of all entries                        |
+| `maxRatio`         | 200, for deflated entries over 1 MiB (`ratioFloorBytes`)                   |
 
-The file size and the `PK\x03\x04` signature are checked first. The entry count is checked from the end record before
-any entry is read. Every other size comes from the headers and is checked before the entry is inflated, and all of them
-before `JSON.parse`. `writeBp` applies the same limits, so BP never writes a file it refuses to open.
+The steps of `read()` in `packages/io/src/container/read.ts`, in order (ADR 0012 §5):
+
+1. The file size (`maxFileBytes`) and the `PK\x03\x04` signature.
+2. The central directory (§5.3): the entry count against `maxEntries` from the end record, before any entry is read,
+   then the bounds of every header.
+3. **The manifest only** (§5.4): a second `manifest.json` is `duplicate_entry`; its declared size is checked against
+   `maxManifestBytes` and its header against the compression rules, then it is inflated (bounded) and parsed. At 1 MiB
+   it is never over `ratioFloorBytes`, so `maxRatio` doesn't apply to it.
+4. The entry table, for every entry (`checkEntryTable`, §5.3): the name allow-list, `duplicate_entry`, the compression
+   rules, then `maxDocumentBytes`, a cap on every `resources/*` entry at the **largest** kind limit (512 MiB),
+   `maxTotalBytes` and `maxRatio`.
+5. `document.json` (§5.5): inflated and parsed only after step 4.
+6. The resources the document lists (§5.6): the per-kind `maxResourceBytes` and the other metadata checks, then
+   inflating and checking the bytes.
+
+So each entry's own size and header rules are checked before that entry is inflated. Every limit is checked before
+`document.json` is inflated or parsed (this is ADR 0012's "all size checks happen before `JSON.parse`"), but the
+manifest is parsed earlier, under its own 1 MiB cap, and the per-kind resource limits come after the document. `writeBp`
+applies the same limits, so BP never writes a file it refuses to open.
 
 **Accepted:** everything is held in memory: a file of up to 1 GiB plus up to 1 GiB inflated, in the worker (ADR 0012,
 risks).
@@ -229,10 +245,11 @@ worker-safe).
 
 ### 5.4 The manifest
 
-The manifest is read before anything else, decoded as strict UTF-8 and parsed with `JSON.parse` and the `__proto__`
-reviver (`parseManifest` in `read.ts`). Any exception there is `corrupt`: a syntax error, a `__proto__` key, or a
-`RangeError` from deep nesting. `format` must be `bp`. A newer `formatVersion` or `schemaVersion` gives `newer_version`.
-Then a strict zod schema applies: unknown keys are errors, `generator` is at most 200 characters and `sha256` matches
+The manifest is the first entry inflated and parsed: after the central directory (step 2 of §5.2) and before the entry
+table checks of §5.3 (step 4). It is decoded as strict UTF-8 and parsed with `JSON.parse` and the `__proto__` reviver
+(`parseManifest` in `read.ts`). Any exception there is `corrupt`: a syntax error, a `__proto__` key, or a `RangeError`
+from deep nesting. `format` must be `bp`. A newer `formatVersion` or `schemaVersion` gives `newer_version`. Then a
+strict zod schema applies: unknown keys are errors, `generator` is at most 200 characters and `sha256` matches
 `^[0-9a-f]{64}$`.
 
 ### 5.5 The document
@@ -289,7 +306,8 @@ does. With `rejectProtoKey`, parsing throws `RangeError: Maximum call stack size
 (2,319 arrays or 2,318 objects on Node's main thread; the exact depth depends on the engine and the thread's stack
 size). `deserialize` catches it, so `readBp` rejects with `invalid_document` and
 `loadError: { kind: 'json', message: 'Maximum call stack size exceeded' }`. In the manifest it is `corrupt` (the "error
-contract" tests in `read.test.ts`). It is never an uncaught exception. Below that depth, nesting does no harm: the
+contract" tests in `read.test.ts`). For `document.json` that test asserts only a `BpFormatError`; pinning the exact code
+and `loadError.kind` is part of #247. It is never an uncaught exception. Below that depth, nesting does no harm: the
 format is normalized, strict objects reject unknown keys without looking inside them, the limit walk follows only the
 schema's fixed fields, and `findForbiddenKey` is iterative.
 
@@ -297,9 +315,9 @@ schema's fixed fields, and `findForbiddenKey` is iterative.
 merges them with a spread that overflows the stack. `deserialize` then throws a `RangeError` instead of returning
 `{ ok: false }` (confirmed on `main` with 150,000 invalid ids in a page's `children`). `readBp` turns this into
 `corrupt` with an empty detail, and the worker's time limit bounds the time, so opening a file still fails safely. Other
-callers of `deserialize` and `validateDocument` (`editor.check`, and paste later, #26) have no such cover. Records with
-no count cap (`pluginData`, `overridden`, and state and repeat-grid `overrides`) are bounded only by `maxDocumentBytes`
-and the time limit.
+callers of `deserialize` and `validateDocument` (the private `check()` inside `createEditor` in
+`packages/commands/src/editor.ts`, and paste later, #26) have no such cover. Records with no count cap (`pluginData`,
+`overridden`, and state and repeat-grid `overrides`) are bounded only by `maxDocumentBytes` and the time limit.
 
 **No ReDoS.**
 
@@ -337,21 +355,23 @@ Open:
 - #243: a node with id `constructor` loads, but undoing an edit inside it throws (Immer refuses the path), which leaves
   the history out of step with the document. #96 item 1 proposes refusing `Object.prototype` names in `IdSchema`, which
   would also close this.
+- #247: the engine's unescaped `SyntaxError` excerpt in `json` load errors (§5.7).
 - #143 (zip reader, §5.3), #229 and #230 (read worker, §5.1).
 - A schema-valid document can still make the renderer do too much work or trap CanvasKit: see Renderer in §6.
 
 Accepted, as described above: the main-thread fallback where there are no workers (§5.1); everything in memory up to the
 limits (§5.2); the zip parser's leniency (§5.3); hashes that show consistency, not origin (§5.3); resource types checked
-by magic bytes only (§5.6); the unescaped engine excerpt in `json` load errors, console only (§5.7).
+by magic bytes only (§5.6); the unescaped engine excerpt in `json` load errors, console only, accepted for now (#247,
+§5.7).
 
 ## 6. Open findings by area
 
-| Area             | Issues                                   |
-| ---------------- | ---------------------------------------- |
-| `.bp` loading    | #143, #229, #230, #235, #243, #96 item 1 |
-| Desktop file IPC | #147                                     |
-| Recent files     | #198 items 1 and 2                       |
-| Recovery         | #190, #192                               |
-| Native menu bar  | #166                                     |
-| Renderer         | #101, #111, #115, #118, #240             |
-| Process and CI   | #68, #94, #186                           |
+| Area             | Issues                                         |
+| ---------------- | ---------------------------------------------- |
+| `.bp` loading    | #143, #229, #230, #235, #243, #247, #96 item 1 |
+| Desktop file IPC | #147                                           |
+| Recent files     | #198 items 1 and 2, #204                       |
+| Recovery         | #190, #192                                     |
+| Native menu bar  | #166                                           |
+| Renderer         | #101, #111, #115, #118, #240                   |
+| Process and CI   | #68, #94, #186                                 |
