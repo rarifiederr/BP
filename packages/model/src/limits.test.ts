@@ -500,7 +500,14 @@ describe('schema limits', () => {
 });
 
 describe('rejecting early', () => {
-  const stubs = (n: number) => Object.fromEntries(times(n, (i) => [`s${i}`, { type: 'rectangle' }]));
+  // A plain loop: cheaper than Object.fromEntries over an array of pairs at the node cap (#244).
+  const stubs = (n: number) => {
+    const out: Record<string, { type: string }> = {};
+    for (let i = 0; i < n; i += 1) {
+      out[`s${i}`] = { type: 'rectangle' };
+    }
+    return out;
+  };
 
   it.each([
     ['nodes', 'maxNodes'],
@@ -514,12 +521,16 @@ describe('rejecting early', () => {
     expect(checkDocumentLimits(doc)).toEqual(issue);
   });
 
-  it('accepts the node and resource counts at the cap', () => {
+  // Real per-node work at the cap, so it gets its own timeout (#244). Measured locally: 1.8-2.5 s, 2.5-3.2 s under coverage
+  // (as CI runs it). CI logged 5.75 s when this also held the resource case (~0.07 s); 18 s is about 3x that.
+  it('accepts the node count at the cap', { timeout: 18_000 }, () => {
     const nodes: Raw = { ...sampleDocument(), nodes: stubs(DOCUMENT_LIMITS.maxNodes) };
     expect(checkDocumentLimits(nodes)).toBeNull();
     const result = validateDocument(nodes);
     expect(result.ok ? [] : result.issues.map((i) => i.code)).not.toContain('limit_exceeded');
+  });
 
+  it('accepts the resource count at the cap', () => {
     const doc = sampleDocument();
     for (let i = Object.keys(doc.resources).length; i < DOCUMENT_LIMITS.maxResources; i += 1) {
       const id = i.toString(16).padStart(64, '0');
