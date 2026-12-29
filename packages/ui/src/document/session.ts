@@ -4,14 +4,19 @@ import { BpFormatError, FILE_EXTENSION, readBp, writeBp, type ReadBpResult } fro
 import { createDocument as createEmptyDocument, type BpDocument, type ResourceId } from '@bp/model';
 import { PlatformFsError, type FileHandle, type FileType, type PlatformFs } from '@bp/platform';
 
-export type SessionOperation = 'new' | 'open' | 'save' | 'saveAs' | 'revert' | 'close';
+export type SessionOperation = 'new' | 'open' | 'save' | 'saveAs' | 'revert' | 'close' | 'restore';
 
 export interface DocumentSessionState {
-  /** The file's name, or 'Untitled'. */
+  /** The file's name, or a restored document's, or 'Untitled'. */
   readonly name: string;
+  /** `name` without the fallback: null for a document that was never saved. */
+  readonly fileName: string | null;
   /** `null` = never saved. */
   readonly handle: FileHandle | null;
-  /** Unsaved changes, or a failed Save As that may have emptied the file (ADR 0014 §4). */
+  /**
+   * Unsaved changes, a failed Save As that may have emptied the file (ADR 0014 §4), or a restored document that hasn't
+   * been saved since (ADR 0021 §5).
+   */
   readonly edited: boolean;
   readonly canRevert: boolean;
   readonly busy: SessionOperation | null;
@@ -40,12 +45,19 @@ export interface DocumentSession {
   /** Frozen; the same object until something changes (for `useSyncExternalStore`). */
   getState(): DocumentSessionState;
   subscribe(listener: () => void): () => void;
-  newDocument(): Promise<SessionResult>;
-  open(): Promise<SessionResult>;
+  /** `create` replaces the blank document, as for a Home screen preset. It is installed as New's: clean, no file. */
+  newDocument(create?: () => BpDocument): Promise<SessionResult>;
+  /**
+   * `pick` replaces the Open dialog (default `fs.openFile`), for Open Recent (ADR 0022 §3). Same order: pick, approve,
+   * read, install. `pick` is called synchronously: it may need the caller's user activation.
+   */
+  open(pick?: () => Promise<FileHandle | null>): Promise<SessionResult>;
   /** Save As when the document was never saved. */
   save(): Promise<SessionResult>;
   saveAs(): Promise<SessionResult>;
   revert(): Promise<SessionResult>;
+  /** Installs a recovered document: no handle, `name` kept, edited until saved. Asks about unsaved changes first. */
+  restore(file: ReadBpResult, name: string | null): Promise<SessionResult>;
   /** Leaves a blank document; the caller destroys the window after 'done'. */
   close(): Promise<SessionResult>;
   /** Stops listening to the editor. */
@@ -57,10 +69,19 @@ export interface DocumentSessionDeps {
   editor: Editor;
   fs: PlatformFs;
   prompts: SessionPrompts;
-  /** Default: `io`'s, on this thread. */
+  /**
+   * Default: `io`'s, on this thread. `read` may detach `bytes` (the app's reads in a worker, #81): don't use them after
+   * the call.
+   */
   codec?: { read: typeof readBp; write: typeof writeBp };
   /** Default: one empty page. */
   createDocument?: () => BpDocument;
+  /**
+   * The document is now tied to `handle`: after every install from a file (Open, Open Recent) and every successful
+   * write (Save, Save As, a save from the unsaved-changes prompt), right after subscribers are told. Never after a
+   * failure, a cancel, New, Close, Revert or Restore (ADR 0022 §3, open-recent.md section 1.1).
+   */
+  onFile?: (handle: FileHandle) => void;
 }
 
 const UNTITLED = 'Untitled';
@@ -77,7 +98,7 @@ function failed(during: 'open' | 'save' | 'revert', error: unknown): SessionResu
 }
 
 export function createDocumentSession(deps: DocumentSessionDeps): DocumentSession {
-  const { editor, fs, prompts } = deps;
+  const { editor, fs, prompts, onFile } = deps;
   const codec = deps.codec ?? { read: readBp, write: writeBp };
   const createDocument = deps.createDocument ?? (() => createEmptyDocument());
 
@@ -89,6 +110,10 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
    * it may be this document's own file, so the editor may hold the only copy. Counts as edited.
    */
   let saveAsFailed = false;
+  /** A recovered document exists nowhere else until it is saved, so it counts as edited. */
+  let restored = false;
+  /** Its name, shown and suggested until it has a file. */
+  let restoredName: string | null = null;
   let installing = false;
   const listeners = new Set<() => void>();
 
@@ -96,13 +121,18 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
   let notified = state;
 
   function isEdited(): boolean {
-    return saveAsFailed || editor.getState().dirty;
+    return saveAsFailed || restored || editor.getState().dirty;
+  }
+
+  function fileName(): string | null {
+    return handle?.name ?? restoredName;
   }
 
   function buildState(): DocumentSessionState {
     const edited = isEdited();
     return Object.freeze({
-      name: handle?.name ?? UNTITLED,
+      name: fileName() ?? UNTITLED,
+      fileName: fileName(),
       handle,
       edited,
       canRevert: handle !== null && edited,
@@ -114,7 +144,11 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
   /** Derived on demand, so an editor listener never sees a stale state, whatever the order of subscription. */
   function getState(): DocumentSessionState {
     const changed =
-      state.handle !== handle || state.resources !== resources || state.busy !== busy || state.edited !== isEdited();
+      state.handle !== handle ||
+      state.fileName !== fileName() ||
+      state.resources !== resources ||
+      state.busy !== busy ||
+      state.edited !== isEdited();
     if (changed) {
       state = buildState();
     }
@@ -155,12 +189,19 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
   }
 
   /** The only place that replaces the document. Everything that can fail happens before it. */
-  function install(document: BpDocument, from: FileHandle | null, bytes: ReadonlyMap<ResourceId, Uint8Array>): void {
+  function install(
+    document: BpDocument,
+    from: FileHandle | null,
+    bytes: ReadonlyMap<ResourceId, Uint8Array>,
+    recovered?: { name: string | null },
+  ): void {
     // Before reset(): editor listeners run inside it and may read the resources.
-    const previous = { document: editor.getState().document, handle, resources, saveAsFailed };
+    const previous = { document: editor.getState().document, handle, resources, saveAsFailed, restored, restoredName };
     handle = from;
     resources = bytes;
     saveAsFailed = false;
+    restored = recovered !== undefined;
+    restoredName = recovered?.name ?? null;
     installing = true;
     try {
       editor.reset(document);
@@ -168,7 +209,7 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
       // A bug. If the old document is still there, keep it tied to its own file; a listener may also have thrown
       // after the document was replaced.
       if (editor.getState().document === previous.document) {
-        ({ handle, resources, saveAsFailed } = previous);
+        ({ handle, resources, saveAsFailed, restored, restoredName } = previous);
       }
       throw error;
     } finally {
@@ -184,7 +225,7 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
     let saved: FileHandle | null;
     try {
       saved = await fs.saveFile(target, () => codec.write(point.document, bytes), {
-        suggestedName: handle?.name ?? UNTITLED + FILE_EXTENSION,
+        suggestedName: fileName() ?? UNTITLED + FILE_EXTENSION,
         accept: ACCEPT,
       });
     } catch (error) {
@@ -197,8 +238,11 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
     }
     handle = saved;
     saveAsFailed = false;
+    restored = false;
+    restoredName = null;
     editor.markSaved(point); // not the current state: edits made during the save stay edited
     notify();
+    onFile?.(saved);
     return DONE;
   }
 
@@ -224,19 +268,28 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
     return { document: editor.getState().document };
   }
 
-  async function replaceWithBlank(before: 'new' | 'close'): Promise<SessionResult> {
+  async function replaceWithBlank(before: 'new' | 'close', create = createDocument): Promise<SessionResult> {
     const approval = await approve(before);
     if (approval.document === null) {
       return approval.result;
     }
-    install(createDocument(), null, new Map());
+    install(create(), null, new Map());
     return DONE;
   }
 
-  async function openPicked(): Promise<SessionResult> {
+  async function restoreCopy(file: ReadBpResult, name: string | null): Promise<SessionResult> {
+    const approval = await approve('open');
+    if (approval.document === null) {
+      return approval.result;
+    }
+    install(file.document, null, file.resources, { name });
+    return DONE;
+  }
+
+  async function openPicked(pick: () => Promise<FileHandle | null>): Promise<SessionResult> {
     let picked: FileHandle | null;
     try {
-      picked = await fs.openFile({ accept: ACCEPT });
+      picked = await pick();
     } catch (error) {
       return failed('open', error);
     }
@@ -257,6 +310,7 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
       }
       if (editor.getState().document === approval.document) {
         install(file.document, picked, file.resources);
+        onFile?.(picked);
         return DONE;
       }
       // Edited while loading: ask again.
@@ -295,12 +349,13 @@ export function createDocumentSession(deps: DocumentSessionDeps): DocumentSessio
         listeners.delete(listener);
       };
     },
-    newDocument: () => run('new', () => replaceWithBlank('new')),
-    open: () => run('open', openPicked),
+    newDocument: (create) => run('new', () => replaceWithBlank('new', create)),
+    open: (pick = () => fs.openFile({ accept: ACCEPT })) => run('open', () => openPicked(pick)),
     save: () => run('save', () => write(handle)),
     saveAs: () => run('saveAs', () => write(null)),
     revert: () => run('revert', revertToSaved),
     close: () => run('close', () => replaceWithBlank('close')),
+    restore: (file, name) => run('restore', () => restoreCopy(file, name)),
     dispose: stopListening,
   };
 }

@@ -1,12 +1,15 @@
 // The macOS menu bar's side in the page (ADR 0018 §3, §5). No React: it subscribes to the editor, the session, the
 // dialogs and the left panel (whose View items say Show or Hide, shell-layout.md section 11.8.4), keeps the platform's
-// bar in step with `resolveMenu`, and turns a click into `runCommand`.
-import type { MenuNode as PlatformMenuNode, PlatformMenuBar } from '@bp/platform';
+// bar in step with `resolveMenu`, and turns a click into `runMenuItem`. The recent files store changes the Open Recent
+// rows (ADR 0022 §6), whose ids are positions: a click on one is resolved against the lists the bar may be showing.
+import type { MenuNode as PlatformMenuNode, PlatformMenuBar, RecentFile } from '@bp/platform';
 import {
   APP_COMMANDS,
   commandLabel,
+  isRecentItemId,
   readCommandState,
-  runCommand,
+  recentPosition,
+  runMenuItem,
   sameState,
   type AppCommandId,
   type CommandState,
@@ -71,6 +74,26 @@ export function connectNativeMenu(
 ): () => void {
   let stopped = false;
   let shown: { state: CommandState; text: boolean } | null = null;
+  /**
+   * The recent files the bar shows for certain: those of the last `show` that resolved. Before that, the bar Rust shows
+   * at launch, which has no rows.
+   */
+  let confirmed: readonly RecentFile[] = [];
+  /** Lists sent since, oldest first: until their `show` resolves, the bar may show any of them. */
+  const pending: (readonly RecentFile[])[] = [];
+
+  /**
+   * A recent row's position, or the row Rust says was clicked, is the same entry in every list the bar may be showing:
+   * else the click opens nothing, since the label on the row may have been another file's (#198).
+   */
+  const certainRecent = (id: string): readonly RecentFile[] => {
+    const position = recentPosition(id);
+    const entry = position === null ? undefined : confirmed[position];
+    if (position === null || entry === undefined || pending.some((list) => list[position]?.id !== entry.id)) {
+      return [];
+    }
+    return confirmed;
+  };
 
   const onCommand = (id: string): void => {
     if (stopped) {
@@ -84,9 +107,12 @@ export function connectNativeMenu(
     if (WAITS_FOR_FILE_COMMAND.includes(id) && readCommandState(runtime).busy) {
       return;
     }
-    // Anything else from outside is not ours to run (`runCommand` throws on an id it doesn't know).
-    if (isAppCommand(id)) {
-      runCommand(id, runtime);
+    // Anything else from outside is not ours to run (`runCommand` throws on an id it doesn't know). A recent row is
+    // resolved against the list its label came from.
+    if (isRecentItemId(id)) {
+      runMenuItem(id, runtime, certainRecent(id));
+    } else if (isAppCommand(id)) {
+      runMenuItem(id, runtime, []);
     }
   };
 
@@ -95,20 +121,36 @@ export function connectNativeMenu(
       return;
     }
     // The bar has no zoom-dependent row (only the zoom dropdown's presets are checked), so a new zoom is no change.
-    const state = { ...readCommandState(runtime), zoom: 1 };
+    // Nor does the bar grey out for the recovery check at launch, which would flicker: `runCommand` refuses a click
+    // then, and the restore prompt is a dialog.
+    const state = { ...readCommandState(runtime), zoom: 1, dialogOpen: runtime.dialogs.getState() !== null };
     if (shown !== null && shown.text === text && sameState(shown.state, state)) {
       return; // a drag notifies on every move: nothing changed that the menu shows
     }
     shown = { state, text };
     const resolved = resolveMenu(MENU_BAR, 'mac', state);
     const nodes = text ? forTextField(resolved, state) : state.busy ? forBusy(resolved) : resolved;
-    bar.show(nodes as PlatformMenuNode[], onCommand).catch((error: unknown) => {
-      if (!stopped) {
-        stopped = true;
-        stops.forEach((stop) => stop());
-        onFailure(error);
-      }
-    });
+    const { recent } = state;
+    if (recent !== (pending.at(-1) ?? confirmed)) {
+      pending.push(recent);
+    }
+    bar.show(nodes as PlatformMenuNode[], onCommand).then(
+      () => {
+        // `show`s resolve in order, and one that resolves means the bar has its nodes or newer ones.
+        const index = pending.indexOf(recent);
+        if (index !== -1) {
+          pending.splice(0, index + 1);
+          confirmed = recent;
+        }
+      },
+      (error: unknown) => {
+        if (!stopped) {
+          stopped = true;
+          stops.forEach((stop) => stop());
+          onFailure(error);
+        }
+      },
+    );
   };
 
   const onStateChange = (): void => update(isTextEntry(document.activeElement));
@@ -122,6 +164,8 @@ export function connectNativeMenu(
     runtime.dialogs.subscribe(onStateChange),
     runtime.leftPanel.subscribe(onStateChange),
     runtime.view.subscribe(onStateChange),
+    runtime.recent.subscribe(onStateChange),
+    runtime.home.subscribe(onStateChange),
     () => document.removeEventListener('focusin', onFocusIn),
     () => document.removeEventListener('focusout', onFocusOut),
   ];

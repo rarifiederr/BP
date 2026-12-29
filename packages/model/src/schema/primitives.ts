@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { atMost, rangeMessage, NUMBER_RANGES, type NumberRange, type NumberRangeName } from './limits';
 
 /** Version of the document schema. Bumped with a migration whenever the schema changes (ADR 0002 §5). */
 export const SCHEMA_VERSION = 1;
@@ -31,20 +32,54 @@ export const ColorSchema = z
   .meta({ id: 'Color' });
 export type Color = z.infer<typeof ColorSchema>;
 
-/** A finite number (zod 4 rejects NaN and ±Infinity). */
-export const NumberSchema = z.number();
-export const NonNegativeSchema = z.number().min(0);
-export const UnitSchema = z.number().min(0).max(1);
+/**
+ * A number schema for `range` (zod 4 also rejects NaN and ±Infinity). Every number in the schema is built here, so a
+ * value out of range always gets the same message (and becomes `out_of_range` in `validateDocument`).
+ */
+export function numberIn(range: NumberRange): z.ZodNumber {
+  const error = (iss: { input?: unknown }) => rangeMessage(range, describe(iss.input));
+  // `z.int()` also checks the safe-integer range; it aborts, so a huge value gets one issue, with this message. A
+  // fraction keeps zod's own `invalid_type` message.
+  const base =
+    range.int === true
+      ? z.int({ abort: true, error: (iss) => (iss.code === 'invalid_type' ? undefined : error(iss)) })
+      : z.number();
+  const low = range.exclusiveMin === true ? base.gt(range.min, { error }) : base.min(range.min, { error });
+  return low.max(range.max, { error });
+}
+const named = (name: NumberRangeName) => numberIn(NUMBER_RANGES[name]);
+
+/** ±`maxCoordinate`: positions, offsets, matrix `e`/`f`, gradient points, padding, spacing. */
+export const CoordinateSchema = named('coordinate');
+/** 0..`maxCoordinate`: widths, heights, radii, gaps, stroke widths, dash entries, line heights. */
+export const LengthSchema = named('length');
+/** Above 0..`maxCoordinate`. */
+export const PositiveLengthSchema = named('positiveLength');
+/** ±`maxMatrixLinear`: matrix `a`…`d`. */
+export const MatrixLinearSchema = named('matrixLinear');
+/** ±`maxAngle` degrees. */
+export const AngleSchema = named('angle');
+/** 0..`maxSeconds`. */
+export const SecondsSchema = named('seconds');
+/** 0..1: opacity, gradient stop offsets. */
+export const UnitSchema = named('unit');
 
 /** Affine matrix [a, b, c, d, e, f]: x' = a·x + c·y + e, y' = b·x + d·y + f. */
 export const MatrixSchema = z
-  .tuple([NumberSchema, NumberSchema, NumberSchema, NumberSchema, NumberSchema, NumberSchema])
+  .tuple([
+    MatrixLinearSchema,
+    MatrixLinearSchema,
+    MatrixLinearSchema,
+    MatrixLinearSchema,
+    CoordinateSchema,
+    CoordinateSchema,
+  ])
   .meta({
     id: 'Matrix',
   });
 export type Matrix = z.infer<typeof MatrixSchema>;
 
-export const PointSchema = z.tuple([NumberSchema, NumberSchema]).meta({ id: 'Point' });
+export const PointSchema = z.tuple([CoordinateSchema, CoordinateSchema]).meta({ id: 'Point' });
 export type Point = z.infer<typeof PointSchema>;
 
 const BLEND_MODES = [
@@ -73,7 +108,10 @@ export const GroupBlendModeSchema = z.enum([...BLEND_MODES, 'passThrough']).meta
 export type GroupBlendMode = z.infer<typeof GroupBlendModeSchema>;
 
 /** Plugin-owned data, keyed by plugin id (reserved for #53). */
-export const PluginDataSchema = z.record(z.string(), z.record(z.string(), z.string())).meta({ id: 'PluginData' });
+const PluginKeySchema = z.string().max(...atMost('maxPluginKeyLength'));
+export const PluginDataSchema = z
+  .record(PluginKeySchema, z.record(PluginKeySchema, z.string().max(...atMost('maxPluginValueLength'))))
+  .meta({ id: 'PluginData' });
 export type PluginData = z.infer<typeof PluginDataSchema>;
 
 /** Short, readable rendering of an unexpected input for error messages. */

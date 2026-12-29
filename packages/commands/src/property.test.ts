@@ -1,4 +1,4 @@
-import { sequentialIds, validateDocument, type BpDocument } from '@bp/model';
+import { withNullPrototypes, sequentialIds, validateDocument, type BpDocument } from '@bp/model';
 import { arbDocument } from '@bp/model/testing';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +7,8 @@ import type { Selection } from './selection';
 import { arbStep, resolveStep, testRegistry, type Step } from './testing';
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+/** A copy of a document as a load makes it: `nodes` and `resources` without a prototype. */
+const cloneDoc = (doc: BpDocument): BpDocument => withNullPrototypes(clone(doc));
 
 interface Snap {
   doc: BpDocument;
@@ -19,7 +21,7 @@ interface ModelEntry {
 
 function setup(doc: BpDocument) {
   const editor = createEditor({
-    document: clone(doc),
+    document: cloneDoc(doc),
     registry: testRegistry(),
     ids: sequentialIds('x'),
     validate: 'every',
@@ -80,7 +82,7 @@ describe('undo/redo properties', () => {
           expectValid(editor);
         }
         expect(editor.getState().canUndo).toBe(false);
-        expect(editor.getState().document).toStrictEqual(clone(initial));
+        expect(editor.getState().document).toStrictEqual(cloneDoc(initial));
         expect(editor.getState().document).toStrictEqual(original);
         for (const entry of entries) {
           expect(editor.redo()).toBe(true);
@@ -129,7 +131,7 @@ describe('undo/redo properties', () => {
           expect(editor.getState().selection).toStrictEqual(entry.before.sel);
         }
         expect(editor.getState().canUndo).toBe(false);
-        expect(editor.getState().document).toStrictEqual(clone(initial));
+        expect(editor.getState().document).toStrictEqual(cloneDoc(initial));
         for (const entry of entries) {
           expect(editor.redo()).toBe(true);
           expect(editor.getState().selection).toStrictEqual(entry.after.sel);

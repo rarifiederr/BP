@@ -1,11 +1,14 @@
-import { PlatformFsError, type FileType, type SaveData } from '../fs';
-import { checkSize, isAbortError, toFsError } from './errors';
+import { PlatformFsError, type FileType, type SaveData, checkSize } from '../fs';
+import { isAbortError, toFsError } from './errors';
 
 // The parts of the File System Access API that TypeScript 5.9's lib.dom lacks.
 interface PermissionDescriptor {
   mode: 'read' | 'readwrite';
 }
 export interface FsaFileHandle extends Pick<FileSystemFileHandle, 'name' | 'getFile' | 'createWritable'> {
+  readonly kind?: 'file';
+  /** Same file on disk (ADR 0022 §2): recent files are deduplicated by it. */
+  isSameEntry(other: FsaFileHandle): Promise<boolean>;
   queryPermission(descriptor: PermissionDescriptor): Promise<PermissionState>;
   requestPermission(descriptor: PermissionDescriptor): Promise<PermissionState>;
 }
@@ -79,6 +82,23 @@ export async function ensureWritable(handle: FsaFileHandle): Promise<void> {
   }
   if (permission !== 'granted') {
     throw new PlatformFsError('permission_denied', 'Write access was not granted', permission);
+  }
+}
+
+/**
+ * Asks for read access if needed (reopening a recent file after a reload, ADR 0022 §2). False when the user declined or
+ * dismissed the prompt; a throw (no user activation: `SecurityError`) is mapped as in ADR 0014 §5.
+ */
+export async function ensureReadable(handle: FsaFileHandle): Promise<boolean> {
+  const mode = { mode: 'read' } as const;
+  try {
+    let permission = await handle.queryPermission(mode);
+    if (permission !== 'granted') {
+      permission = await handle.requestPermission(mode);
+    }
+    return permission === 'granted';
+  } catch (error) {
+    throw toFsError(error, 'Could not ask for read access');
   }
 }
 

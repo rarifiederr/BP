@@ -13,8 +13,8 @@ const SAVE_GENERIC =
 describe('fileErrorMessage', () => {
   it('knows the codes it is tested with', () => {
     expect(PLATFORM).toHaveLength(8);
-    expect(FORMAT).toHaveLength(11);
-    expect(ALL).toHaveLength(18); // both have too_large
+    expect(FORMAT).toHaveLength(12);
+    expect(ALL).toHaveLength(19); // both have too_large
   });
 
   describe.each(['open', 'save', 'revert'] as const)('%s', (during) => {
@@ -27,12 +27,11 @@ describe('fileErrorMessage', () => {
     });
   });
 
-  it.each(FORMAT.filter((c) => !['too_large', 'missing_resource', 'unsupported_resource'].includes(c)))(
-    'save: %s is never thrown, so the text is the generic one',
-    (code) => {
-      expect(fileErrorMessage('save', code)).toBe(SAVE_GENERIC);
-    },
-  );
+  it.each(
+    FORMAT.filter((c) => !['too_large', 'missing_resource', 'unsupported_resource', 'invalid_document'].includes(c)),
+  )('save: %s is never thrown, so the text is the generic one', (code) => {
+    expect(fileErrorMessage('save', code)).toBe(SAVE_GENERIC);
+  });
 
   it.each(FORMAT)('open and revert say the same about the contents: %s', (code) => {
     expect(fileErrorMessage('revert', code)).toBe(fileErrorMessage('open', code));
@@ -43,9 +42,24 @@ describe('fileErrorMessage', () => {
     ['open', 'not_a_bp_file', 'This isn’t a Blank Page file.'],
     ['open', 'too_large', 'This file is too large to open.'],
     [
+      'open',
+      'read_aborted',
+      'Blank Page couldn’t finish opening this file. It may be too large or too complex. Try again.',
+    ],
+    [
+      'revert',
+      'read_aborted',
+      'Blank Page couldn’t finish opening this file. It may be too large or too complex. Try again.',
+    ],
+    [
       'save',
       'too_large',
       'This document is too large to save. Remove some large images, videos or other items and try again.',
+    ],
+    [
+      'save',
+      'invalid_document',
+      'This document contains a size, position or other value that Blank Page can’t save. Undo your recent changes and try again.',
     ],
     [
       'save',

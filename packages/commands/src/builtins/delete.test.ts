@@ -1,4 +1,5 @@
 import {
+  withNullPrototypes,
   createNode,
   DOC_REF_FIELDS,
   materializeInstance,
@@ -17,9 +18,11 @@ import type { SelectionInput } from '../selection';
 import { testRegistry } from '../testing';
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+/** A copy of a document as a load makes it: `nodes` and `resources` without a prototype. */
+const cloneDoc = (doc: BpDocument): BpDocument => withNullPrototypes(clone(doc));
 
 function editorFor(doc: BpDocument, selection?: SelectionInput) {
-  const editor = createEditor({ document: clone(doc), registry: testRegistry(), validate: 'every' });
+  const editor = createEditor({ document: cloneDoc(doc), registry: testRegistry(), validate: 'every' });
   if (selection) {
     editor.setSelection(selection);
   }
@@ -39,12 +42,12 @@ function expectDelete(doc: BpDocument, ids: string[], selection?: SelectionInput
   expect(after.selection.ids).toEqual([]);
   expect(after.undoLabel).toBe('Delete');
   expect(editor.undo()).toBe(true);
-  expect(editor.getState().document).toStrictEqual(clone(doc));
+  expect(editor.getState().document).toStrictEqual(cloneDoc(doc));
   expect(editor.getState().selection).toStrictEqual(before.selection);
   expect(editor.redo()).toBe(true);
   expect(editor.getState().document).toStrictEqual(after.document);
   expect(editor.getState().selection).toStrictEqual(after.selection);
-  return clone(after.document);
+  return cloneDoc(after.document);
 }
 
 /** Dispatches a delete that must fail; checks that nothing changed and returns the error code. */
@@ -463,7 +466,7 @@ describe('node.delete', () => {
           expect(editor.getState().document === before.document).toBe(!result.ok); // refused: unchanged
           expect(validateDocument(editor.getState().document).ok).toBe(true);
           expect(editor.undo()).toBe(result.ok);
-          expect(editor.getState().document).toStrictEqual(clone(doc));
+          expect(editor.getState().document).toStrictEqual(cloneDoc(doc));
         }
       }),
       { numRuns: 60, seed: 11 },

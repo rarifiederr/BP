@@ -8,6 +8,7 @@ import { MENU_BAR, resolveMenu, type MenuNode } from './menu-spec';
 
 const CLEAN: CommandState = {
   dialogOpen: false,
+  homeOpen: false,
   busy: false,
   canRevert: false,
   canUndo: false,
@@ -20,6 +21,7 @@ const CLEAN: CommandState = {
   canZoomOut: true,
   hasContent: false,
   zoom: 1,
+  recent: [],
 };
 
 /** [command, macOS key, Windows and Linux key]. Mod is Cmd on macOS and Ctrl elsewhere. */
@@ -110,12 +112,16 @@ function render(nodes: readonly MenuNode[], depth = 0): string[] {
   });
 }
 
-const FILE = [
+/** Clear Recent is "Clear Menu" in the macOS structure (docs/ui/open-recent.md section 1); the list starts empty. */
+const fileMenu = (clear: string) => [
   'File <file>',
   '  New (file.new)',
+  '  New from Home… (file.newFromHome)',
   '  Open… (file.open)',
   '  Open Recent <file.openRecent>',
-  '    Clear Recent (file.clearRecent)',
+  '    No Recent Files (file.openRecent.none)',
+  '    -',
+  `    ${clear} (file.clearRecent)`,
   '  -',
   '  Close (file.close)',
   '  Save (file.save)',
@@ -245,7 +251,7 @@ const MAC = [
   '  [showAll]',
   '  -',
   '  [quit]',
-  ...FILE,
+  ...fileMenu('Clear Menu'),
   ...MAC_EDIT,
   ...MIDDLE,
   '  -',
@@ -266,7 +272,7 @@ const MAC = [
   '  Check for Updates… (help.checkUpdates)',
 ];
 const OTHER = [
-  ...FILE,
+  ...fileMenu('Clear Recent'),
   '  -',
   '  Exit (app.exit)',
   ...EDIT,

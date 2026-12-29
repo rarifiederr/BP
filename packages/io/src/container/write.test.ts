@@ -1,6 +1,16 @@
 /// <reference types="vite/client" />
 // oxlint-disable vitest/expect-expect -- many tests assert through expectRejection / expectRoundTrip
-import { canonicalStringify, deserialize, SCHEMA_VERSION, serialize, type BpDocument, type Resource } from '@bp/model';
+import {
+  canonicalStringify,
+  clampTo,
+  deserialize,
+  DOCUMENT_LIMITS,
+  NUMBER_RANGES,
+  SCHEMA_VERSION,
+  serialize,
+  type BpDocument,
+  type Resource,
+} from '@bp/model';
 import { arbDocument, reverseKeyOrder, sampleDocument } from '@bp/model/testing';
 import fc from 'fast-check';
 import { unzipSync } from 'fflate';
@@ -78,6 +88,17 @@ describe('writeBp → readBp round trip (#8)', () => {
       throw new Error(JSON.stringify(loaded.error));
     }
     const { doc, resources } = await withRealResources(loaded.doc);
+    await expectRoundTrip(doc, resources);
+  });
+
+  // io may not depend on commands, so this sets what `node.move` writes when it stops at the edges (#239).
+  it('keeps translations clamped to the coordinate bounds', async () => {
+    const { coordinate } = NUMBER_RANGES;
+    const { doc, resources } = await withRealResources(sampleDocument());
+    const node = doc.nodes.n2 as BpDocument['nodes'][string];
+    node.transform[4] = clampTo(coordinate, Infinity);
+    node.transform[5] = clampTo(coordinate, -Infinity);
+    expect(node.transform.slice(4)).toEqual([coordinate.max, coordinate.min]);
     await expectRoundTrip(doc, resources);
   });
 
@@ -299,5 +320,30 @@ describe('writer errors', () => {
     const error = await expectRejection(writeBp(doc, resources), 'unsupported_resource');
     expect(error.message).toBe("This file is damaged and can't be opened.");
     expect(error.name).toBe('BpFormatError');
+  });
+});
+
+describe('writeBp document limits (#81)', () => {
+  it('rejects a document it would refuse to open as too_large', async () => {
+    const { doc, resources } = await withRealResources(sampleDocument());
+    doc.pages[0]!.name = 'x'.repeat(DOCUMENT_LIMITS.maxNameLength + 1);
+    const error = await expectRejection(writeBp(doc, resources), 'too_large', { entry: 'document.json' });
+    expect(error.detail).toEqual({ entry: 'document.json' });
+  });
+
+  it('rejects a document with a number out of range as invalid_document (#82)', async () => {
+    const { doc, resources } = await withRealResources(sampleDocument());
+    (doc.nodes.n2 as { width: number }).width = 1e308;
+    const error = await expectRejection(writeBp(doc, resources), 'invalid_document', { entry: 'document.json' });
+    expect(error.detail.loadError).toEqual({
+      kind: 'schema',
+      issues: [
+        {
+          path: '/nodes/n2/width',
+          code: 'out_of_range',
+          message: 'expected a number from 0 to 10000000, got 1e+308',
+        },
+      ],
+    });
   });
 });

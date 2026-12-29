@@ -1,6 +1,6 @@
 # ADR 0013: Platform file access: atomic write and native dialogs (#8, slice 8b)
 
-- **Status:** Proposed; `dialogs.confirm` dropped by [ADR 0014](0014-web-fs-document-session.md) (prompts are DOM dialogs in `ui`); `PlatformFs` extended by [ADR 0015](0015-document-ui-wiring.md) (`savesByDownload`); the capability in §3 extended by [ADR 0016](0016-window-close.md) (`window_*` commands)
+- **Status:** Proposed; `dialogs.confirm` dropped by [ADR 0014](0014-web-fs-document-session.md) (prompts are DOM dialogs in `ui`); `PlatformFs` extended by [ADR 0015](0015-document-ui-wiring.md) (`savesByDownload`); the capability in §3 extended by [ADR 0016](0016-window-close.md) (`window_*` commands); §1's deferred `recent()` done by [ADR 0022](0022-recent-files.md) as a top-level `Platform.recent`, not a member of `fs`
 - **Date:** 2026-12-15
 - **Issue:** #8 (slice 8b); builds on [ADR 0012](0012-bp-container-format.md); finalizes the `fs` part of ARCHITECTURE.md "Platform abstraction"
 - **Deciders:** System Architect persona; final approval by Lance on merge
@@ -66,7 +66,7 @@ export class PlatformFsError extends Error {
 }
 ```
 
-`code` is the stable contract. Messages are short English for logs; 8c maps codes to Tech Writer-reviewed UI text. `unsupported` is TypeScript-only; Rust's `FsErrorCode` has the other seven. `packages/platform/src/fs-error-codes.json` lists both sets and is read by `fs.test.ts` and by `bp-fs`'s error tests (`include_str!`), so the two sides can't drift. `detail` can hold a local path or OS message: 8c must not send it anywhere that leaves the machine.
+`code` is the stable contract. Messages are short English for logs; 8c maps codes to Tech Writer-reviewed UI text. `unsupported` was TypeScript-only; Rust's `FsErrorCode` had the other seven, and gained `unsupported` (last in wire order) for `recent_add`'s unstorable grants ([ADR 0022](0022-recent-files.md) As built (9c-2)). `packages/platform/src/fs-error-codes.json` lists both sets and is read by `fs.test.ts` and by `bp-fs`'s error tests (`include_str!`), so the two sides can't drift. `detail` can hold a local path or OS message: 8c must not send it anywhere that leaves the machine.
 
 ### 2. Atomic write, in Rust
 
@@ -84,7 +84,7 @@ The write is a Rust command, not JS: the webview has no fs access (§3), and fsy
 6. On Unix, `File::open(parent)?.sync_all()` so the rename itself is durable. An error here is logged and **not** returned: the new content is complete and in place, and reporting a failed save would be wrong. Windows skips this step (NTFS journals the rename).
 7. **Any failure before step 5 completes** drops a `TempGuard` that closes and deletes the temp file (best effort; it also runs on panic). The original is never opened for writing, so it is byte-identical after every failure.
 
-Errors map from `io::Error`: `NotFound` → `not_found`, `PermissionDenied` and `EROFS` → `permission_denied`, ENOSPC/EDQUOT and Windows 39/112 → `no_space`, Windows 32/33 (sharing and lock violations) → `in_use` (matched on `raw_os_error`, since `ErrorKind::StorageFull` needs Rust 1.83 and the crate's `rust-version` is 1.77), and everything else → `io` with the OS message in `detail`. Two concurrent saves to one path are safe: each uses its own temp file and the last rename wins. 8c serializes saves anyway.
+Errors map from `io::Error`: `NotFound` → `not_found`, `PermissionDenied` and `EROFS` → `permission_denied`, ENOSPC/EDQUOT and Windows 39/112 → `no_space`, Windows 32/33 (sharing and lock violations) → `in_use` (matched on `raw_os_error`, since `ErrorKind::StorageFull` needs Rust 1.83 and the crate's `rust-version` was 1.77 at the time; [ADR 0021](0021-autosave-recovery.md) raises it to 1.89), and everything else → `io` with the OS message in `detail`. Two concurrent saves to one path are safe: each uses its own temp file and the last rename wins. 8c serializes saves anyway.
 
 **Read:** `pub fn read_limited(path, max_bytes) -> Result<Vec<u8>, FsError>` first checks `fs::metadata(path).is_file()` **before opening** (opening a FIFO with no writer blocks forever; a device or FIFO gives `io`), checks the type and `len()` again on the open handle (`too_large`), then reads through `take(max_bytes + 1)` in case the file grows while being read.
 

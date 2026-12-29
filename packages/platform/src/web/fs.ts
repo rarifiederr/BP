@@ -1,5 +1,5 @@
-import { PlatformFsError, type FileHandle, type PlatformFs } from '../fs';
-import { checkSize, toFsError } from './errors';
+import { PlatformFsError, type FileHandle, type PlatformFs, checkSize } from '../fs';
+import { toFsError } from './errors';
 import { download, pickFile, type FallbackEnv } from './fallback';
 import {
   ensureWritable,
@@ -11,7 +11,7 @@ import {
   type FsaFileHandle,
   type FsaPickers,
 } from './fsa';
-import { sanitizeName } from './name';
+import { sanitizeName } from '../name';
 
 /** What the adapter uses of `window`; injectable for tests. */
 export type WebFsEnv = FallbackEnv & Partial<FsaPickers>;
@@ -36,6 +36,17 @@ function internalOf(handle: FileHandle): Internal {
     throw new PlatformFsError('not_granted', 'File handle was not created by this adapter');
   }
   return internal;
+}
+
+/** The browser's handle behind one of ours (ADR 0022 §2); null for a detached or foreign handle. Only for `web/`. */
+export function fsaHandleOf(handle: FileHandle): FsaFileHandle | null {
+  const internal = internals.get(handle);
+  return internal?.kind === 'fsa' ? internal.handle : null;
+}
+
+/** One of our handles for a browser handle read back from storage (ADR 0022 §2). Only for `web/`. */
+export function toFsaFileHandle(fsa: FsaFileHandle): FileHandle {
+  return toHandle(fsa.name, { kind: 'fsa', handle: fsa });
 }
 
 /** File System Access where the browser has it, otherwise a file input and downloads (ADR 0014 §5). */

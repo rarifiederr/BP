@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { WEB_PORT } from './ports';
+import { appReady } from './support/ready';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/render-basic.bp', import.meta.url), 'utf8')) as {
   nodes: Record<string, Record<string, unknown>>;
@@ -18,7 +19,7 @@ type Hooks = {
 };
 type TestWindow = { __bpTest?: Hooks };
 
-const url = (os: string) => `http://127.0.0.1:${WEB_PORT}/?os=${os}`;
+const url = (os: string) => `http://127.0.0.1:${WEB_PORT}/?os=${os}&home=0`;
 const TOP = [
   ['file', 'File'],
   ['edit', 'Edit'],
@@ -38,6 +39,7 @@ async function load(page: Page, os = 'windows'): Promise<void> {
       return false;
     }
   });
+  await appReady(page);
 }
 
 const item = (page: Page, id: string) => page.getByTestId(`app-menu-item-${id}`);
@@ -74,6 +76,7 @@ test.describe('each top-level menu opens', () => {
       if (id === 'file') {
         await expect(sub.locator('.bp-menu-label')).toHaveText([
           'New',
+          'New from Home…',
           'Open…',
           'Open Recent',
           'Close',

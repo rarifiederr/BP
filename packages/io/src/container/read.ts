@@ -1,4 +1,11 @@
-import { deserialize, SCHEMA_VERSION, type BpDocument, type Resource, type ResourceId } from '@bp/model';
+import {
+  deserialize,
+  rejectProtoKey,
+  SCHEMA_VERSION,
+  type BpDocument,
+  type Resource,
+  type ResourceId,
+} from '@bp/model';
 import {
   checkEntryHeader,
   checkEntryLimits,
@@ -32,14 +39,6 @@ export interface ReadBpResult {
 }
 
 const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04];
-
-/** Same as `deserialize`: a `__proto__` member would be dropped by zod or pollute a prototype. */
-function rejectProtoKey(key: string, value: unknown): unknown {
-  if (key === '__proto__') {
-    throw new SyntaxError('the key "__proto__" is not allowed');
-  }
-  return value;
-}
 
 function decodeUtf8(bytes: Uint8Array, entry: string): string {
   try {
@@ -168,7 +167,9 @@ async function read(bytes: Uint8Array, limits: BpLimits): Promise<ReadBpResult> 
       const { found, supported } = loaded.error;
       throw bpError('newer_version', { versionOf: 'schema', found, supported });
     }
-    throw bpError('invalid_document', { entry: DOCUMENT_PATH, loadError: loaded.error });
+    // A document over a limit of the model is too large, whatever else is wrong with it.
+    const tooLarge = loaded.error.kind === 'schema' && loaded.error.issues.some((i) => i.code === 'limit_exceeded');
+    throw bpError(tooLarge ? 'too_large' : 'invalid_document', { entry: DOCUMENT_PATH, loadError: loaded.error });
   }
   const document = loaded.doc;
   if ((loaded.migratedFrom ?? SCHEMA_VERSION) !== manifest.schemaVersion) {

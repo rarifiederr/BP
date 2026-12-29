@@ -12,8 +12,8 @@ import {
 /** `invoke` from `@tauri-apps/api/core`; injectable for tests. */
 export type Invoke = typeof coreInvoke;
 
-/** What `fs_open_dialog` and `fs_save_dialog` return for a picked file. */
-interface GrantDto {
+/** What `fs_open_dialog`, `fs_save_dialog` and `recent_open` return for a granted file. */
+export interface GrantDto {
   id: number;
   name: string;
   path: string;
@@ -25,14 +25,18 @@ export const GRANT_HEADER = 'bp-grant-id';
 /** Grant ids for handles this adapter created. Anything else is `not_granted`. */
 const grants = new WeakMap<FileHandle, number>();
 
-function toHandle(dto: GrantDto): FileHandle {
+/** A handle for a grant Rust made. Exported for `tauri/recent.ts` only (not from `tauri/index.ts`). */
+export function toHandle(dto: GrantDto): FileHandle {
   const handle: FileHandle = Object.freeze({ name: dto.name, path: dto.path });
   grants.set(handle, dto.id);
   return handle;
 }
 
+/** The grant id of a handle this adapter created, else undefined. For `tauri/recent.ts` only. */
+export const grantIdOf = (handle: FileHandle): number | undefined => grants.get(handle);
+
 function grantOf(handle: FileHandle): number {
-  const id = grants.get(handle);
+  const id = grantIdOf(handle);
   if (id === undefined) {
     throw new PlatformFsError('not_granted', 'File handle was not created by this adapter');
   }
@@ -44,7 +48,7 @@ function toAccept(accept: readonly FileType[]): FileType[] {
 }
 
 /** Rebuilds `PlatformFsError` from Rust's `{ code, message, detail? }`; anything else is `io`. */
-function toError(cmd: string, error: unknown): PlatformFsError {
+export function toError(cmd: string, error: unknown): PlatformFsError {
   if (typeof error === 'object' && error !== null && 'code' in error && isPlatformFsErrorCode(error.code)) {
     const message = 'message' in error && typeof error.message === 'string' ? error.message : error.code;
     const detail = 'detail' in error && typeof error.detail === 'string' ? error.detail : undefined;
@@ -54,8 +58,8 @@ function toError(cmd: string, error: unknown): PlatformFsError {
   return new PlatformFsError('io', `${cmd} failed`, detail, { cause: error });
 }
 
-/** `fs_read` returns a raw `Response`, which arrives as an `ArrayBuffer`. */
-function toBytes(value: unknown): Uint8Array {
+/** A command that returns a raw `Response` (`cmd`) gives an `ArrayBuffer`. */
+export function toBytes(value: unknown, cmd = 'fs_read'): Uint8Array {
   if (value instanceof ArrayBuffer) {
     return new Uint8Array(value);
   }
@@ -65,7 +69,7 @@ function toBytes(value: unknown): Uint8Array {
   if (Array.isArray(value) && value.every((b) => typeof b === 'number')) {
     return Uint8Array.from(value);
   }
-  throw new PlatformFsError('io', 'fs_read returned no bytes', typeof value);
+  throw new PlatformFsError('io', `${cmd} returned no bytes`, typeof value);
 }
 
 export function createTauriFs(invoke: Invoke = coreInvoke): PlatformFs {

@@ -2,6 +2,8 @@ export {
   applyToPoint,
   determinant,
   invert,
+  isRenderableMatrix,
+  MAX_WORLD_ENTRY,
   multiply,
   rotate,
   scale,

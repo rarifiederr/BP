@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DESKTOP_PORT } from './ports';
+import { closeHome } from './support/home';
+import { appReady } from './support/ready';
 
 // The macOS menu bar's side in the page (ADR 0018). A browser has no Rust side, so a stand-in for
 // `__TAURI_INTERNALS__` records what the page invokes, as in exit.spec.ts. Building a real menu is not tested here.
@@ -14,7 +16,7 @@ async function loadMac(page: Page, { rejectMenuSet = false } = {}): Promise<void
       if (reject && cmd === 'menu_set') {
         throw new Error('this system does not use the native menu bar');
       }
-      return null;
+      return cmd === 'recent_list' ? [] : null; // an empty recent files list (ADR 0022 §8)
     };
     // Detection reads userAgentData first (Chromium), then platform, so hide the first to pick the OS under test.
     Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
@@ -22,6 +24,20 @@ async function loadMac(page: Page, { rejectMenuSet = false } = {}): Promise<void
     Object.assign(window, { calls, __TAURI_INTERNALS__: { invoke, transformCallback: () => 1 } });
   }, rejectMenuSet);
   await page.goto(`http://127.0.0.1:${DESKTOP_PORT}/`);
+  await appReady(page);
+  await closeHome(page);
+  if (rejectMenuSet) {
+    return;
+  }
+  // Closing Home sends the bar its enabled document items: wait for that, and count updates from after it.
+  await expect.poll(async () => (await calls(page, 'menu_update')).length).toBe(1);
+  await page.evaluate(() => {
+    const { calls: recorded } = window as unknown as Recorded;
+    recorded.splice(
+      recorded.findIndex((call) => call.cmd === 'menu_update'),
+      1,
+    );
+  });
 }
 
 const calls = (page: Page, cmd: string) =>
@@ -44,6 +60,8 @@ test('the hamburger menu replaces the native bar when menu_set is rejected', asy
   await page.keyboard.press('Escape');
 
   await page.reload();
+  await appReady(page);
+  await closeHome(page);
   await expect(page.getByTestId('app-menu-button')).toBeVisible();
   expect((await calls(page, 'menu_set')).length).toBeGreaterThan(0);
 });

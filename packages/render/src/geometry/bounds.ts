@@ -1,5 +1,5 @@
 import { IDENTITY, type BpDocument, type Matrix, type Node, type NodeId, type Stroke } from '@bp/model';
-import { matrixScale, multiply, transformRect, unionRect, type Rect } from '../matrix';
+import { isRenderableMatrix, matrixScale, multiply, transformRect, unionRect, type Rect } from '../matrix';
 import { estimateTextSize, localOutline, type Outline, type TextMeasurer } from './outline';
 
 /** Maps each node reachable from a page to its parent id (`null` for page roots). */
@@ -153,7 +153,8 @@ function rectIn(m: Matrix, x: number, y: number, width: number, height: number):
 
 /**
  * Bounds of `node` mapped through `m` (node local space to the target space); `node.transform` is the
- * caller's business. Geometry plus stroke extent, no effects.
+ * caller's business. Geometry plus stroke extent, no effects. `null` when `m` (or a child's matrix) isn't
+ * {@link isRenderableMatrix}, so the result is never `NaN` or infinite.
  */
 export function boundsInSpace(
   doc: BpDocument,
@@ -162,7 +163,7 @@ export function boundsInSpace(
   measure: TextMeasurer = estimateTextSize,
   depth = 0,
 ): Rect | null {
-  if (depth > 256) {
+  if (depth > 256 || !isRenderableMatrix(m)) {
     return null;
   }
   const s = matrixScale(m);

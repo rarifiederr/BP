@@ -1,6 +1,9 @@
 //! Tauri shell for Blank Page. File access goes through four commands that wrap
 //! `bp_fs::FsService` (ADR 0013): paths come only from native dialogs shown here in Rust,
-//! and the frontend refers to files by grant id. Closing the window waits for the page's answer
+//! and the frontend refers to files by grant id. Recovery copies go through five `recovery_*`
+//! commands over `bp_fs::RecoveryStore`, in the app's own folder (ADR 0021 9b). The recent files
+//! list goes through five `recent_*` commands over `bp_fs::RecentStore`: the page sends grant ids
+//! and entry ids, never a path (ADR 0022 §8). Closing the window waits for the page's answer
 //! (ADR 0016; the decisions are in `close_guard`). Keep the code here free of logic: it is not
 //! covered by tests until the tauri-driver smoke test lands (#145).
 
@@ -12,13 +15,15 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use bp_fs::{
-    parse_write_request, DialogProvider, FileType, FsError, FsErrorCode, FsService, GrantedFile,
-    Grants, WriteBody, GRANT_HEADER,
+    parse_recovery_write_request, parse_write_request, DialogProvider, FileType, FsError,
+    FsErrorCode, FsService, GrantedFile, Grants, RecentEntry, RecentStore, RecoveryStore,
+    SettleAction, WriteBody, GRANT_HEADER, RECOVERY_NAME_HEADER, RECOVERY_SAVED_AT_HEADER,
 };
 use close_guard::{CloseAction, CloseGuard};
 use menu::MenuState;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
+use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, CloseRequestApi, Manager, State, WebviewWindow, WebviewWindowBuilder, Window,
     WindowEvent,
@@ -188,6 +193,181 @@ async fn fs_write(window: WebviewWindow, request: Request<'_>) -> Result<(), Err
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimDto {
+    name: Option<String>,
+    saved_at: f64,
+    byte_length: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SettleArg {
+    Adopt,
+    Release,
+    Remove,
+}
+
+impl From<SettleArg> for SettleAction {
+    fn from(action: SettleArg) -> Self {
+        match action {
+            SettleArg::Adopt => Self::Adopt,
+            SettleArg::Release => Self::Release,
+            SettleArg::Remove => Self::Remove,
+        }
+    }
+}
+
+/// Runs `call` on the blocking pool against the store, for the calling window's label.
+async fn with_recovery<T: Send + 'static>(
+    window: WebviewWindow,
+    call: impl FnOnce(&RecoveryStore, &str) -> Result<T, FsError> + Send + 'static,
+) -> Result<T, ErrorDto> {
+    blocking(move || Ok(call(&window.state::<RecoveryStore>(), window.label())?)).await
+}
+
+#[tauri::command]
+async fn recovery_claim(window: WebviewWindow) -> Result<Option<ClaimDto>, ErrorDto> {
+    let claim = with_recovery(window, |store, label| store.claim(label)).await?;
+    Ok(claim.map(|claim| ClaimDto {
+        name: claim.name,
+        // At most 8.64e15, which an f64 holds exactly.
+        saved_at: claim.saved_at as f64,
+        byte_length: claim.byte_length,
+    }))
+}
+
+#[tauri::command]
+async fn recovery_claimed_read(window: WebviewWindow) -> Result<Response, ErrorDto> {
+    let bytes = with_recovery(window, |store, label| store.claimed_read(label)).await?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+async fn recovery_settle(window: WebviewWindow, action: SettleArg) -> Result<(), ErrorDto> {
+    with_recovery(window, |store, label| store.settle(label, action.into())).await
+}
+
+#[tauri::command]
+async fn recovery_write(window: WebviewWindow, request: Request<'_>) -> Result<(), ErrorDto> {
+    let header = |name| request.headers().get(name).map(|value| value.as_bytes());
+    let body = match request.body() {
+        InvokeBody::Raw(bytes) => WriteBody::Raw(bytes),
+        _ => WriteBody::NotRaw,
+    };
+    let write = parse_recovery_write_request(
+        header(RECOVERY_SAVED_AT_HEADER),
+        header(RECOVERY_NAME_HEADER),
+        body,
+    )?;
+    // As in `fs_write`: the body is borrowed, and moving it would copy up to 1 GiB.
+    tokio::task::block_in_place(|| {
+        window
+            .state::<RecoveryStore>()
+            .write(window.label(), &write)
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn recovery_clear(window: WebviewWindow) -> Result<(), ErrorDto> {
+    with_recovery(window, |store, label| store.clear(label)).await
+}
+
+/// The store in `app_local_data_dir()/recovery/`: local, so 1 GiB files never travel with a
+/// roaming profile.
+fn recovery_store(app: &AppHandle) -> RecoveryStore {
+    match app.path().app_local_data_dir() {
+        Ok(dir) => RecoveryStore::new(dir.join("recovery")),
+        Err(error) => {
+            eprintln!("Blank Page: no folder for recovery copies: {error}");
+            RecoveryStore::disabled()
+        }
+    }
+}
+
+/// An entry of the recent files list, as the page gets it. `location` is for display only.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentDto {
+    id: String,
+    name: String,
+    location: String,
+    opened_at: f64,
+}
+
+fn recent_dtos(entries: Vec<RecentEntry>) -> Vec<RecentDto> {
+    entries
+        .into_iter()
+        .map(|entry| RecentDto {
+            name: entry.name(),
+            location: entry.location(),
+            // At most 8.64e15, which an f64 holds exactly.
+            opened_at: entry.opened_at as f64,
+            id: entry.id,
+        })
+        .collect()
+}
+
+/// Runs `call` on the blocking pool against the recent files store and the grant table.
+async fn with_recent<T: Send + 'static>(
+    window: WebviewWindow,
+    call: impl FnOnce(&RecentStore, &Grants) -> Result<T, FsError> + Send + 'static,
+) -> Result<T, ErrorDto> {
+    blocking(move || {
+        Ok(call(
+            &window.state::<RecentStore>(),
+            &window.state::<Grants>(),
+        )?)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recent_list(window: WebviewWindow) -> Result<Vec<RecentDto>, ErrorDto> {
+    with_recent(window, |store, _| store.list().map(recent_dtos)).await
+}
+
+#[tauri::command]
+async fn recent_add(window: WebviewWindow, grant_id: u64) -> Result<Vec<RecentDto>, ErrorDto> {
+    with_recent(window, move |store, grants| {
+        store.add(grants, grant_id).map(recent_dtos)
+    })
+    .await
+}
+
+/// A new grant for a stored entry, as `fs_open_dialog` gives for a picked file.
+#[tauri::command]
+async fn recent_open(window: WebviewWindow, id: String) -> Result<HandleDto, ErrorDto> {
+    with_recent(window, move |store, grants| {
+        store.open(grants, &id).map(handle_dto)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recent_remove(window: WebviewWindow, id: String) -> Result<Vec<RecentDto>, ErrorDto> {
+    with_recent(window, move |store, _| store.remove(&id).map(recent_dtos)).await
+}
+
+#[tauri::command]
+async fn recent_clear(window: WebviewWindow) -> Result<(), ErrorDto> {
+    with_recent(window, |store, _| store.clear()).await
+}
+
+/// The store in `app_local_data_dir()/recent.txt`: paths are machine-specific, so they don't
+/// travel with a roaming profile.
+fn recent_store(app: &AppHandle) -> RecentStore {
+    match app.path().app_local_data_dir() {
+        Ok(dir) => RecentStore::new(dir.join("recent.txt")),
+        Err(error) => {
+            eprintln!("Blank Page: no folder for the recent files list: {error}");
+            RecentStore::disabled()
+        }
+    }
+}
+
 /// How long the page has to answer a close request before the native dialog offers to close.
 const CLOSE_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -296,6 +476,14 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
                     let _ = window.set_title(&title);
                 }
             })
+            // A reloaded page claims the copy of the page it replaces (ADR 0021 9b.2).
+            .on_page_load(|window, payload| {
+                if payload.event() == PageLoadEvent::Started {
+                    window
+                        .state::<RecoveryStore>()
+                        .forget_window(window.label());
+                }
+            })
             .build()?;
     }
     Ok(())
@@ -313,11 +501,18 @@ pub fn run() {
         .setup(|app| {
             // Before the window and the page exist, so that Quit works from the start.
             menu::install_small_bar(app.handle())?;
+            app.manage(recovery_store(app.handle()));
+            app.manage(recent_store(app.handle()));
             Ok(create_windows(app.handle())?)
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                on_close_requested(window, api);
+            match event {
+                WindowEvent::CloseRequested { api, .. } => on_close_requested(window, api),
+                // Its recovery copy, if it still has one, is left for the next launch.
+                WindowEvent::Destroyed => window
+                    .state::<RecoveryStore>()
+                    .forget_window(window.label()),
+                _ => {}
             }
         })
         .on_menu_event(menu::on_menu_event)
@@ -330,7 +525,17 @@ pub fn run() {
             window_close_handled,
             window_close,
             menu::menu_set,
-            menu::menu_update
+            menu::menu_update,
+            recovery_claim,
+            recovery_claimed_read,
+            recovery_settle,
+            recovery_write,
+            recovery_clear,
+            recent_list,
+            recent_add,
+            recent_open,
+            recent_remove,
+            recent_clear
         ])
         .run(tauri::generate_context!())
         .expect("error while running Blank Page");
@@ -367,7 +572,17 @@ mod tests {
                 "allow-window-close-handled",
                 "allow-window-close",
                 "allow-menu-set",
-                "allow-menu-update"
+                "allow-menu-update",
+                "allow-recovery-claim",
+                "allow-recovery-claimed-read",
+                "allow-recovery-settle",
+                "allow-recovery-write",
+                "allow-recovery-clear",
+                "allow-recent-list",
+                "allow-recent-add",
+                "allow-recent-open",
+                "allow-recent-remove",
+                "allow-recent-clear"
             ])
         );
     }
@@ -397,6 +612,55 @@ mod tests {
                 .len(),
             3
         );
+    }
+
+    #[test]
+    fn settle_actions_and_claims_have_the_wire_form() {
+        for (wire, action) in [
+            ("adopt", SettleAction::Adopt),
+            ("release", SettleAction::Release),
+            ("remove", SettleAction::Remove),
+        ] {
+            let parsed: SettleArg = serde_json::from_value(serde_json::json!(wire)).unwrap();
+            assert_eq!(SettleAction::from(parsed), action);
+        }
+        for wire in ["Adopt", "delete", ""] {
+            assert!(serde_json::from_value::<SettleArg>(serde_json::json!(wire)).is_err());
+        }
+        let claim = ClaimDto {
+            name: None,
+            saved_at: 5.0,
+            byte_length: 7,
+        };
+        assert_eq!(
+            serde_json::to_string(&claim).unwrap(),
+            r#"{"name":null,"savedAt":5.0,"byteLength":7}"#
+        );
+    }
+
+    #[test]
+    fn recent_entries_have_the_wire_form() {
+        let root = std::env::temp_dir();
+        let path = root.join("Landing.bp");
+        let dtos = recent_dtos(vec![RecentEntry {
+            id: "1a-2b-3".to_string(),
+            opened_at: 1_766_400_000_000,
+            extensions: vec!["bp".to_string()],
+            path: path.clone(),
+        }]);
+        let json = serde_json::to_value(&dtos).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([{
+                "id": "1a-2b-3",
+                "name": "Landing.bp",
+                "location": root.to_string_lossy(),
+                "openedAt": 1_766_400_000_000.0
+            }])
+        );
+        // The extensions and the full path stay in Rust.
+        assert!(json[0].get("extensions").is_none());
+        assert!(json[0].get("path").is_none());
     }
 
     #[test]

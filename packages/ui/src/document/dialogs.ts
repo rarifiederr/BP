@@ -1,19 +1,26 @@
 // The dialog the app is showing, and the promise behind it (ADR 0015 §2). No React, no DOM.
 import type { SessionPrompts } from './session';
 
-export type DialogAnswer = 'save' | 'discard' | 'cancel' | 'revert' | 'ok';
+export type DialogAnswer = 'save' | 'discard' | 'cancel' | 'revert' | 'restore' | 'ok';
+
+/** The recovery prompt's answers. */
+export type RecoveryAnswer = 'restore' | 'discard';
 
 export interface ErrorInfo {
   title: string;
   name?: string;
   message: string;
   workState: string;
+  /** A third paragraph: an Open Recent entry was removed (docs/ui/open-recent.md section 5.1). */
+  note?: string;
 }
 
 export type DialogRequest = { readonly id: number } & (
   | { readonly kind: 'unsaved'; readonly name: string; readonly before: 'new' | 'open' | 'close' }
   | { readonly kind: 'revert'; readonly name: string }
   | ({ readonly kind: 'error' } & Readonly<ErrorInfo>)
+  /** The restore prompt (docs/ui/recovery-prompt.md). `openedAt` fixes its "{when}" text for as long as it shows. */
+  | { readonly kind: 'recover'; readonly name: string | null; readonly savedAt: number; readonly openedAt: number }
   /** The Keyboard Shortcuts window: nothing to decide, so any answer only closes it. */
   | { readonly kind: 'shortcuts' }
 );
@@ -28,6 +35,8 @@ export interface DialogController extends SessionPrompts {
    */
   answer(id: number, answer: DialogAnswer): void;
   showError(error: ErrorInfo): void;
+  /** Every answer but 'discard' restores: Escape never throws the copy away. */
+  recover(info: { name: string | null; savedAt: number }): Promise<RecoveryAnswer>;
   /** Opens the Keyboard Shortcuts window (docs/ui/keyboard-shortcuts-window.md). */
   showShortcuts(): void;
 }
@@ -86,6 +95,13 @@ export function createDialogController(): DialogController {
     showError(error) {
       assertFree();
       set(Object.freeze({ ...error, id: ++lastId, kind: 'error' }));
+    },
+    recover({ name, savedAt }) {
+      assertFree();
+      return new Promise((done) => {
+        resolve = (answer) => done(answer === 'discard' ? 'discard' : 'restore');
+        set(Object.freeze({ id: ++lastId, kind: 'recover', name, savedAt, openedAt: Date.now() }));
+      });
     },
     showShortcuts() {
       assertFree();

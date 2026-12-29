@@ -1,5 +1,5 @@
 // oxlint-disable vitest/expect-expect -- many tests assert through expectRejection / expectRoundTrip
-import { SCHEMA_VERSION, serialize, type BpDocument, type Resource } from '@bp/model';
+import { DOCUMENT_LIMITS, SCHEMA_VERSION, serialize, type BpDocument, type Resource } from '@bp/model';
 import { sampleDocument } from '@bp/model/testing';
 import { unzipSync } from 'fflate';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -16,6 +16,7 @@ import {
   type ZipEntryInput,
 } from '../testing/zip';
 import { BpFormatError, type BpFormatErrorCode, type BpFormatErrorDetail } from './errors';
+import { sha256Hex } from './hash';
 import { DEFAULT_LIMITS } from './limits';
 import { readBp } from './read';
 import { writeBp } from './write';
@@ -413,6 +414,48 @@ describe('limits (#81)', () => {
   });
 });
 
+describe('document limits (#81)', () => {
+  const longName = 'x'.repeat(DOCUMENT_LIMITS.maxNameLength + 1);
+  const overLimit = (d: BpDocument) => void (d.pages[0]!.name = longName);
+
+  it('rejects a document over a model limit as too_large, with the LoadError and no byte limit', async () => {
+    const zip = await build({ document: edited(overLimit) });
+    const error = await expectRejection(readBp(zip), 'too_large', { entry: 'document.json' });
+    expect(error.detail.limit).toBeUndefined();
+    expect(error.detail.loadError).toMatchObject({
+      kind: 'schema',
+      issues: [{ path: '/pages/0/name', code: 'limit_exceeded' }],
+    });
+  });
+
+  it('is still too_large when the document is damaged too', async () => {
+    const document = edited((d) => {
+      overLimit(d);
+      d.id = 'not an id';
+    });
+    const error = await expectRejection(readBp(await build({ document })), 'too_large');
+    expect(error.detail.loadError).toMatchObject({ issues: [{ code: 'invalid_format' }, { code: 'limit_exceeded' }] });
+  });
+
+  it('keeps plain damage as invalid_document', async () => {
+    const document = edited((d) => void (d.id = 'not an id'));
+    await expectRejection(readBp(await build({ document })), 'invalid_document');
+  });
+});
+
+describe('numeric bounds (#82)', () => {
+  it('rejects a hand-made document with width 1e308 as invalid_document', async () => {
+    const document = edited((d) => void ((d.nodes.n2 as { width: number }).width = 1e308));
+    const error = await expectRejection(readBp(await build({ document })), 'invalid_document', {
+      entry: 'document.json',
+    });
+    expect(error.detail.loadError).toMatchObject({
+      kind: 'schema',
+      issues: [{ path: '/nodes/n2/width', code: 'out_of_range' }],
+    });
+  });
+});
+
 describe('lying headers', () => {
   /** `doc` with the lottie resource's byteLength set to `byteLength`, and the entry's originalSize to match. */
   async function lyingLottie(byteLength: number): Promise<Uint8Array> {
@@ -587,12 +630,11 @@ describe('error contract (System Architect review of #142)', () => {
     expect(error.cause).toBeInstanceOf(Error);
   });
 
-  it('rejects a deeply nested document.json with a BpFormatError', async () => {
+  it('rejects a deeply nested document.json as invalid_document, not with a RangeError', async () => {
     const depth = 200_000;
-    const error: unknown = await readBp(await build({ document: '['.repeat(depth) + ']'.repeat(depth) })).catch(
-      (e: unknown) => e,
-    );
-    expect(error).toBeInstanceOf(BpFormatError);
+    const zip = await build({ document: '['.repeat(depth) + ']'.repeat(depth) });
+    const error = await expectRejection(readBp(zip), 'invalid_document', { entry: 'document.json' });
+    expect(error.detail.loadError?.kind).toBe('json');
   });
 });
 
@@ -618,6 +660,22 @@ describe('resources (#84)', () => {
   it('rejects PNG bytes declared as image/jpeg', async () => {
     const lie = edited((d) => ((d.resources[image.id] as Resource).mime = 'image/jpeg'));
     await expectRejection(readBp(await build({ document: lie })), 'resource_mismatch', { resourceId: image.id });
+  });
+
+  it('rejects QuickTime bytes declared as video/mp4', async () => {
+    const video = Object.values(doc.resources).find((r) => r.kind === 'video') as Resource;
+    const bytes = fakeResourceBytes('video/mp4', 3);
+    bytes.set(new TextEncoder().encode('qt  '), 8);
+    // Length and hash are right, so only the brand can fail.
+    const id = await sha256Hex(bytes);
+    const document = serialize(edited((d) => ((d.resources[video.id] as Resource).byteLength = bytes.length)));
+    const files = new Map(resources).set(id, bytes);
+    files.delete(video.id);
+    await expectRejection(
+      readBp(await build({ document: document.replaceAll(video.id, id), files })),
+      'resource_mismatch',
+      { resourceId: id },
+    );
   });
 
   it.each(['image/svg+xml', 'text/html', 'video/mp4', ''])('rejects %j on an image resource', async (mime) => {

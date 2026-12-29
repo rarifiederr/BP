@@ -134,11 +134,12 @@ The central directory is parsed once, so the header work is O(entries) and small
 | `kind`   | Allowed `mime`                                       | Magic bytes (sniffed from the first bytes)                                          |
 | -------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `image`  | `image/png`, `image/jpeg`, `image/gif`, `image/webp` | `89 50 4E 47 0D 0A 1A 0A`; `FF D8 FF`; `GIF87a`/`GIF89a`; `RIFF` + 4 bytes + `WEBP` |
-| `video`  | `video/mp4`                                          | `ftyp` at offset 4                                                                  |
+| `video`  | `video/mp4`                                          | `ftyp` at offset 4 and an MP4 major brand at offset 8 (below)                       |
 | `lottie` | `application/json`                                   | first non-whitespace byte is `{` (the renderer does the full parse)                 |
 | `font`   | `font/ttf`, `font/otf`, `font/woff`, `font/woff2`    | `00 01 00 00` or `true`; `OTTO`; `wOFF`; `wOF2`                                     |
 
 - A MIME type that isn't in its kind's row (including `image/svg+xml`, which needs sanitizing that doesn't exist yet) gives `unsupported_resource`. Bytes whose magic doesn't match the declared `mime`, or whose length or SHA-256 doesn't match, give `resource_mismatch`.
+- The `video/mp4` major brand (bytes 8–11) must be one of `isom`, `iso2`, `iso4`, `iso5`, `iso6`, `mp41`, `mp42`, `avc1` or `M4V ` (with a trailing space). `ftyp` alone also matches QuickTime (`qt  `), HEIC and AVIF, so those are refused. Compatible brands aren't consulted.
 - Bytes are checked against the **declared** type with `matchesMime(bytes, mime): boolean`, which tests only that type's signatures, so a Lottie file whose bytes 4–7 happen to be `ftyp` is still accepted as JSON (System Architect review of PR #142). `sniffMime` (for import, where there is no declared type) gives a JSON object (`{` first) priority; no binary signature starts with `{`.
 - `RESOURCE_MIME_TYPES`, `matchesMime`, `sniffMime(bytes): string | undefined` and `sha256Hex(bytes): Promise<string>` (`globalThis.crypto.subtle.digest('SHA-256', …)`, available in secure browser contexts, the Tauri webview and Node 22) are exported, so the future image-import command uses the same rules and produces ids the reader accepts.
 - `width`/`height` in `Resource` are not checked against the image (that would need decoding). The renderer uses the decoded size.
@@ -152,7 +153,8 @@ With this, slice 8a closes **#84** (all four items and its tests) and the first 
 type BpFormatErrorCode =
   | 'not_a_bp_file' | 'corrupt' | 'newer_version' | 'too_large'
   | 'unexpected_entry' | 'duplicate_entry' | 'unsupported_compression'
-  | 'missing_resource' | 'unsupported_resource' | 'resource_mismatch' | 'invalid_document';
+  | 'missing_resource' | 'unsupported_resource' | 'resource_mismatch' | 'invalid_document'
+  | 'read_aborted'; // produced by the worker reader in `@bp/ui` (#81), never by `readBp` itself; not a property of the file
 
 class BpFormatError extends Error {
   readonly name = 'BpFormatError';
@@ -164,14 +166,17 @@ class BpFormatError extends Error {
       limit?: keyof BpLimits; actual?: number; max?: number;
       versionOf?: 'format' | 'schema'; found?: number; supported?: number;
       resourceId?: ResourceId;
-      loadError?: LoadError; // invalid_document only
+      loadError?: LoadError; // invalid_document, and too_large from a document limit
+      aborted?: 'timeout' | 'worker_error'; // read_aborted only
     } = {},
     options?: ErrorOptions, // cause: the fflate or TextDecoder error
   );
 }
 ```
 
-`readBp` and `writeBp` reject only with `BpFormatError`; any other exception is a bug. Draft messages (the Tech Writer reviews the wording in 8c, where they reach the UI): `newer_version`: "This file was made with a newer version of Blank Page. Update Blank Page to open it." `too_large`: "This file is too large to open." `not_a_bp_file`: "This isn't a Blank Page file." Every other code: "This file is damaged and can't be opened." The `code` is the stable contract; messages may change.
+**Document limits (#81, ADR 0002).** `readBp` rejects with `too_large`, with `entry: 'document.json'` and `loadError`, when any schema issue is `limit_exceeded`. `writeBp` rejects the same way (no `loadError`) when `checkDocumentLimits` finds a `limit_exceeded` violation, so BP never writes a file it refuses to open. `limit` names byte limits only: unset with `entry: 'document.json'` means a document limit. **Numeric bounds (#82):** a number out of its range is `invalid_document` both ways; `writeBp` sets `loadError` to `{ kind: 'schema', issues: [the out_of_range issue] }`.
+
+`readBp` and `writeBp` reject only with `BpFormatError`; any other exception is a bug. Draft messages (the Tech Writer reviews the wording in 8c, where they reach the UI): `newer_version`: "This file was made with a newer version of Blank Page. Update Blank Page to open it." `too_large`: "This file is too large to open." `not_a_bp_file`: "This isn't a Blank Page file." `read_aborted`: "Blank Page couldn't finish opening this file. It may be too large or too complex. Try again." Every other code: "This file is damaged and can't be opened." The `code` is the stable contract; messages may change.
 
 ### 8. Files
 
@@ -210,9 +215,9 @@ Helpers in `src/testing/zip.ts`: `fakeResourceBytes(mime, seed)` (valid magic pl
 - **Entry names:** `../evil`, `/abs`, `C:\x`, `a\b`, `resources/../manifest.json`, `resources/<upper-case hex>`, `resources/<hex>/x`, `resources/abc` and `notes.txt` give `unexpected_entry`. A second `manifest.json`, `document.json` or `resources/<id>` gives `duplicate_entry`. A `resources/` directory entry is accepted.
 - **Limits (#81), with small overrides:** file size, entry count, manifest, document, resource per kind, total, and ratio (2 MiB of zeros as a deflated entry) each give `too_large` with `detail.limit` set. An oversized `document.json` that isn't valid JSON gives `too_large`, not `corrupt`, proving the cap is applied before `JSON.parse`. A compression method of 14 gives `unsupported_compression`.
 - **Lying headers:** a central directory that claims a smaller `originalSize` than the real stream gives `resource_mismatch` (resource) or `corrupt` (`document.json`), and the returned resource is never longer than declared; a larger claim gives the same codes (length mismatch).
-- **Resources (#84):** missing entry (`missing_resource`); wrong length, wrong hash, PNG bytes declared `image/jpeg` (`resource_mismatch`); `image/svg+xml`, `text/html` and `video/mp4` on an `image` resource (`unsupported_resource`). An unreferenced valid entry is ignored and isn't in `resources`.
+- **Resources (#84):** missing entry (`missing_resource`); wrong length, wrong hash, PNG bytes declared `image/jpeg`, QuickTime bytes declared `video/mp4` (`resource_mismatch`); `image/svg+xml`, `text/html` and `video/mp4` on an `image` resource (`unsupported_resource`). An unreferenced valid entry is ignored and isn't in `resources`.
 
-**MIME (`mime.test.ts`):** `sniffMime` recognizes every allowed type and returns `undefined` for HTML, SVG, empty and 3-byte inputs. `matchesMime` checks only the declared type's signatures; JSON with `ftyp` at bytes 4–7 is `application/json`.
+**MIME (`mime.test.ts`):** `sniffMime` recognizes every allowed type and returns `undefined` for HTML, SVG, empty and 3-byte inputs. `matchesMime` checks only the declared type's signatures; JSON with `ftyp` at bytes 4–7 is `application/json`. Every allowed MP4 major brand is `video/mp4`; `qt  `, `heic`, `mif1`, `avif` and a header shorter than 12 bytes are not.
 
 **Inflate bombs and directory parsing (`read.test.ts`):** a fixed-Huffman bomb (`deflateBomb` in `testing/zip.ts`) as `manifest.json` (declared small: over the deflate bound; declared at its own size: stopped by the streaming inflate), as `document.json` (4 MB) and as a resource each rejects in under 500 ms; a stream without a final block and a padded entry are `corrupt`. Malformed directories (offsets out of range, bad signatures, zip64 markers, encryption, too many declared entries) are rejected. A deeply nested manifest gives `corrupt`, and an unexpected exception inside `readBp` becomes `corrupt`.
 

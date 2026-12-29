@@ -1,11 +1,13 @@
 import fc from 'fast-check';
+import { withNullPrototypes } from '../safe-keys';
 import { cloneJson, materializeInstance } from '../symbols';
 import { sequentialIds } from '../ids';
 import {
   ANIMATIONS,
   CONTAINER_TYPES,
   EASINGS,
-  MAX_GRID_CELLS,
+  NUMBER_LIMITS,
+  NUMBER_RANGES,
   NODE_KEYS,
   NODE_TYPES,
   OVERRIDABLE_PROPS,
@@ -27,6 +29,7 @@ import {
   type Interaction,
   type Layout,
   type Matrix,
+  type NumberRange,
   type Node,
   type NodeType,
   type Page,
@@ -48,11 +51,22 @@ const all = <T>(model: Model<T>): fc.Arbitrary<T> => fc.record(model, { noNullPr
 
 const noNegZero = (n: number) => (Object.is(n, -0) ? 0 : n);
 
-/** Any finite double, `-0` mapped to `0`. */
-export const arbNumber = (): fc.Arbitrary<number> => fc.double({ noNaN: true, noDefaultInfinity: true }).map(noNegZero);
-export const arbNonNegative = (): fc.Arbitrary<number> =>
-  fc.double({ min: 0, noNaN: true, noDefaultInfinity: true }).map(noNegZero);
-export const arbUnit = (): fc.Arbitrary<number> => fc.double({ min: 0, max: 1, noNaN: true }).map(noNegZero);
+/** Any number in `range` (ADR 0002 "Numeric bounds"), bounds included unless excluded; `-0` mapped to `0`. */
+export const arbInRange = (range: NumberRange): fc.Arbitrary<number> =>
+  range.int === true
+    ? fc.integer({ min: range.exclusiveMin === true ? range.min + 1 : range.min, max: range.max })
+    : fc
+        .double({ min: range.min, max: range.max, minExcluded: range.exclusiveMin === true, noNaN: true })
+        .map(noNegZero);
+/** ±`maxCoordinate`. */
+export const arbCoordinate = (): fc.Arbitrary<number> => arbInRange(NUMBER_RANGES.coordinate);
+/** 0..`maxCoordinate`. */
+export const arbLength = (): fc.Arbitrary<number> => arbInRange(NUMBER_RANGES.length);
+/** ±`maxMatrixLinear`. */
+export const arbMatrixLinear = (): fc.Arbitrary<number> => arbInRange(NUMBER_RANGES.matrixLinear);
+export const arbAngle = (): fc.Arbitrary<number> => arbInRange(NUMBER_RANGES.angle);
+export const arbSeconds = (): fc.Arbitrary<number> => arbInRange(NUMBER_RANGES.seconds);
+export const arbUnit = (): fc.Arbitrary<number> => arbInRange(NUMBER_RANGES.unit);
 
 /** Arbitrary UTF-16 strings, including lone surrogates. */
 const arbText = (maxLength = 12) => fc.string({ unit: 'binary', maxLength });
@@ -68,8 +82,15 @@ const arbResourceId = () =>
     .map((b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(''));
 
 const arbMatrix = (): fc.Arbitrary<Matrix> =>
-  fc.tuple(arbNumber(), arbNumber(), arbNumber(), arbNumber(), arbNumber(), arbNumber());
-const arbPoint = () => fc.tuple(arbNumber(), arbNumber());
+  fc.tuple(
+    arbMatrixLinear(),
+    arbMatrixLinear(),
+    arbMatrixLinear(),
+    arbMatrixLinear(),
+    arbCoordinate(),
+    arbCoordinate(),
+  );
+const arbPoint = () => fc.tuple(arbCoordinate(), arbCoordinate());
 
 const arbPluginData = (): fc.Arbitrary<PluginData> =>
   fc.dictionary(
@@ -92,7 +113,7 @@ function arbPaint(resourceIds: readonly string[]): fc.Arbitrary<Paint> {
     all({ type: fc.constant('solid' as const), visible, color: arbColor() }),
     all({ type: fc.constant('linear' as const), visible, start: arbPoint(), end: arbPoint(), stops: arbStops() }),
     all({ type: fc.constant('radial' as const), visible, center: arbPoint(), radius: arbPoint(), stops: arbStops() }),
-    all({ type: fc.constant('angular' as const), visible, center: arbPoint(), angle: arbNumber(), stops: arbStops() }),
+    all({ type: fc.constant('angular' as const), visible, center: arbPoint(), angle: arbAngle(), stops: arbStops() }),
   ];
   if (resourceIds.length > 0) {
     options.push(
@@ -111,13 +132,13 @@ function arbStroke(resourceIds: readonly string[]): fc.Arbitrary<Stroke> {
   return all({
     visible: fc.boolean(),
     paint: arbPaint(resourceIds),
-    width: arbNonNegative(),
+    width: arbLength(),
     align: fc.constantFrom('inside' as const, 'center' as const, 'outside' as const),
     cap: fc.constantFrom('butt' as const, 'round' as const, 'square' as const),
     join: fc.constantFrom('miter' as const, 'round' as const, 'bevel' as const),
-    miterLimit: arbNonNegative(),
-    dash: fc.array(arbNonNegative(), { maxLength: 3 }),
-    dashOffset: arbNumber(),
+    miterLimit: arbInRange(NUMBER_RANGES.miterLimit),
+    dash: fc.array(arbLength(), { maxLength: 3 }),
+    dashOffset: arbCoordinate(),
   });
 }
 
@@ -127,18 +148,18 @@ const arbEffect = (): fc.Arbitrary<Effect> =>
       type: fc.constantFrom('dropShadow' as const, 'innerShadow' as const),
       visible: fc.boolean(),
       color: arbColor(),
-      x: arbNumber(),
-      y: arbNumber(),
-      blur: arbNonNegative(),
+      x: arbCoordinate(),
+      y: arbCoordinate(),
+      blur: arbInRange(NUMBER_RANGES.blur),
     }),
     all({
       type: fc.constant('backgroundBlur' as const),
       visible: fc.boolean(),
-      amount: arbNonNegative(),
-      brightness: arbNumber(),
+      amount: arbInRange(NUMBER_RANGES.blur),
+      brightness: arbInRange(NUMBER_RANGES.brightness),
       opacity: arbUnit(),
     }),
-    all({ type: fc.constant('objectBlur' as const), visible: fc.boolean(), amount: arbNonNegative() }),
+    all({ type: fc.constant('objectBlur' as const), visible: fc.boolean(), amount: arbInRange(NUMBER_RANGES.blur) }),
   );
 
 function arbInteraction(id: string, ctx: Context): fc.Arbitrary<Interaction> {
@@ -153,7 +174,7 @@ function arbInteraction(id: string, ctx: Context): fc.Arbitrary<Interaction> {
         destinationId: fc.constantFrom(...ctx.artboardIds),
         animation: fc.constantFrom(...ANIMATIONS),
         easing: fc.constantFrom(...EASINGS),
-        duration: arbNonNegative(),
+        duration: arbSeconds(),
       }),
     );
   }
@@ -169,7 +190,7 @@ function arbInteraction(id: string, ctx: Context): fc.Arbitrary<Interaction> {
           'keypress' as const,
           'voice' as const,
         ),
-        delay: arbNonNegative(),
+        delay: arbSeconds(),
         key: arbText(3),
         utterance: arbText(),
       },
@@ -184,16 +205,16 @@ function arbLayout(childCount: number): fc.Arbitrary<Layout> {
     {
       padding: all({
         enabled: fc.boolean(),
-        top: arbNumber(),
-        right: arbNumber(),
-        bottom: arbNumber(),
-        left: arbNumber(),
+        top: arbCoordinate(),
+        right: arbCoordinate(),
+        bottom: arbCoordinate(),
+        left: arbCoordinate(),
       }),
       stack: record(
         {
           axis: fc.constantFrom('horizontal' as const, 'vertical' as const),
-          spacing: arbNumber(),
-          gaps: fc.array(arbNumber(), {
+          spacing: arbCoordinate(),
+          gaps: fc.array(arbCoordinate(), {
             minLength: Math.max(0, childCount - 1),
             maxLength: Math.max(0, childCount - 1),
           }),
@@ -210,10 +231,10 @@ const arbCharacterStyle = (): fc.Arbitrary<CharacterStyle> =>
     {
       fontFamily: arbText(),
       fontStyle: arbText(),
-      fontSize: fc.double({ min: Number.MIN_VALUE, noNaN: true, noDefaultInfinity: true }),
+      fontSize: arbInRange(NUMBER_RANGES.fontSize),
       color: arbColor(),
-      letterSpacing: arbNumber(),
-      lineHeight: arbNonNegative(),
+      letterSpacing: arbInRange(NUMBER_RANGES.letterSpacing),
+      lineHeight: arbLength(),
       underline: fc.boolean(),
       strikethrough: fc.boolean(),
       textTransform: fc.constantFrom('none' as const, 'uppercase' as const, 'lowercase' as const, 'titlecase' as const),
@@ -250,7 +271,7 @@ const arbTextAndRuns = (): fc.Arbitrary<{ text: string; runs: TextRun[] }> =>
   });
 
 const arbPathData = (): fc.Arbitrary<string> => {
-  const n = () => arbNumber().map(String);
+  const n = () => arbCoordinate().map(String);
   const seg = fc.oneof(
     fc.tuple(n(), n()).map(([x, y]) => `M ${x} ${y}`),
     fc.tuple(n(), n()).map(([x, y]) => `L ${x} ${y}`),
@@ -264,7 +285,7 @@ const arbPathData = (): fc.Arbitrary<string> => {
 };
 
 export const arbGuide = (): fc.Arbitrary<Guide> =>
-  all({ orientation: fc.constantFrom('vertical' as const, 'horizontal' as const), position: arbNumber() });
+  all({ orientation: fc.constantFrom('vertical' as const, 'horizontal' as const), position: arbCoordinate() });
 
 const arbGuides = (): fc.Arbitrary<Guide[]> => fc.array(arbGuide(), { maxLength: 3 });
 
@@ -274,19 +295,19 @@ export const arbGridSettings = (): fc.Arbitrary<GridSettings> =>
     {
       layout: all({
         visible: fc.boolean(),
-        columns: fc.integer({ min: 1, max: 100 }),
-        gutter: arbNonNegative(),
+        columns: arbInRange(NUMBER_RANGES.gridColumns),
+        gutter: arbLength(),
         margins: all({
-          top: arbNonNegative(),
-          right: arbNonNegative(),
-          bottom: arbNonNegative(),
-          left: arbNonNegative(),
+          top: arbLength(),
+          right: arbLength(),
+          bottom: arbLength(),
+          left: arbLength(),
         }),
         color: arbColor(),
       }),
       square: all({
         visible: fc.boolean(),
-        size: fc.double({ min: 1, noNaN: true, noDefaultInfinity: true }),
+        size: arbInRange(NUMBER_RANGES.squareGridSize),
         color: arbColor(),
       }),
     },
@@ -335,8 +356,8 @@ function arbNodeOverride(type: NodeType, ctx: Context): fc.Arbitrary<NodeOverrid
     fills: fc.array(arbPaint(imageIds), { maxLength: 2 }),
     strokes: fc.array(arbStroke(imageIds), { maxLength: 1 }),
     effects: fc.array(arbEffect(), { maxLength: 1 }),
-    width: arbNonNegative(),
-    height: arbNonNegative(),
+    width: arbLength(),
+    height: arbLength(),
     text: arbText(),
     resourceId:
       type === 'image' || type === 'video' || type === 'lottie'
@@ -390,9 +411,15 @@ function arbGrid(template: string, ctx: Context) {
       ? record({ text: arbText() }, [])
       : record({ resourceId: fc.constantFrom(...ctx.resources.image) }, []);
   return fc
-    .integer({ min: 1, max: 1000 })
+    .integer({ min: 1, max: NUMBER_LIMITS.maxGridCount })
     .chain((columns) =>
-      fc.tuple(fc.constant(columns), fc.integer({ min: 1, max: Math.min(1000, Math.floor(MAX_GRID_CELLS / columns)) })),
+      fc.tuple(
+        fc.constant(columns),
+        fc.integer({
+          min: 1,
+          max: Math.min(NUMBER_LIMITS.maxGridCount, Math.floor(NUMBER_LIMITS.maxGridCells / columns)),
+        }),
+      ),
     )
     .chain(([columns, rows]) => {
       const cells =
@@ -408,8 +435,8 @@ function arbGrid(template: string, ctx: Context) {
       return all({
         columns: fc.constant(columns),
         rows: fc.constant(rows),
-        colGap: arbNonNegative(),
-        rowGap: arbNonNegative(),
+        colGap: arbLength(),
+        rowGap: arbLength(),
         overrides: cells.chain((keys) =>
           fc
             .tuple(...keys.map(() => arbOverrideMap(targets, arbCell)))
@@ -445,7 +472,7 @@ function arbNode(id: string, type: NodeType, children: readonly string[], ctx: C
       visible: fc.boolean(),
       locked: fc.boolean(),
       transform: arbMatrix(),
-      transform3d: all({ rotateX: arbNumber(), rotateY: arbNumber(), z: arbNumber() }),
+      transform3d: all({ rotateX: arbAngle(), rotateY: arbAngle(), z: arbCoordinate() }),
       opacity: arbUnit(),
       blendMode: GROUP_LIKE.has(type)
         ? fc.constantFrom(...blendModes, 'passThrough' as const)
@@ -469,7 +496,7 @@ function arbNode(id: string, type: NodeType, children: readonly string[], ctx: C
   );
   const fills = fc.array(arbPaint(ctx.resources.image), { maxLength: 2 });
   const strokes = fc.array(arbStroke(ctx.resources.image), { maxLength: 2 });
-  const size = { width: arbNonNegative(), height: arbNonNegative() };
+  const size = { width: arbLength(), height: arbLength() };
   const container = record({ children: fc.constant([...children]), layout: arbLayout(children.length) }, ['children']);
 
   let own: fc.Arbitrary<object>;
@@ -504,7 +531,7 @@ function arbNode(id: string, type: NodeType, children: readonly string[], ctx: C
         fills,
         strokes,
         ...size,
-        cornerRadius: fc.tuple(arbNonNegative(), arbNonNegative(), arbNonNegative(), arbNonNegative()),
+        cornerRadius: fc.tuple(arbLength(), arbLength(), arbLength(), arbLength()),
       });
       break;
     case 'ellipse':
@@ -515,13 +542,13 @@ function arbNode(id: string, type: NodeType, children: readonly string[], ctx: C
         fills,
         strokes,
         ...size,
-        sides: fc.integer({ min: 3, max: 100 }),
-        cornerRadius: arbNonNegative(),
+        sides: arbInRange(NUMBER_RANGES.polygonSides),
+        cornerRadius: arbLength(),
         starRatio: arbUnit(),
       });
       break;
     case 'line':
-      own = all({ strokes, x1: arbNumber(), y1: arbNumber(), x2: arbNumber(), y2: arbNumber() });
+      own = all({ strokes, x1: arbCoordinate(), y1: arbCoordinate(), x2: arbCoordinate(), y2: arbCoordinate() });
       break;
     case 'path':
       own = all({
@@ -539,11 +566,11 @@ function arbNode(id: string, type: NodeType, children: readonly string[], ctx: C
             strokes,
             frame: fc.oneof(
               fc.constant({ type: 'point' as const }),
-              all({ type: fc.constant('area' as const), width: arbNonNegative(), height: arbNonNegative() }),
-              all({ type: fc.constant('autoHeight' as const), width: arbNonNegative() }),
+              all({ type: fc.constant('area' as const), width: arbLength(), height: arbLength() }),
+              all({ type: fc.constant('autoHeight' as const), width: arbLength() }),
             ),
             align: fc.constantFrom('left' as const, 'center' as const, 'right' as const),
-            paragraphSpacing: arbNonNegative(),
+            paragraphSpacing: arbLength(),
           }),
         )
         .map(([t, o]) => ({ ...t, ...o }));
@@ -555,7 +582,7 @@ function arbNode(id: string, type: NodeType, children: readonly string[], ctx: C
           ...size,
           resourceId: fc.constantFrom(...ctx.resources.image),
           scaleMode: fc.constantFrom('cover' as const, 'contain' as const, 'stretch' as const),
-          crop: all({ x: arbNumber(), y: arbNumber(), width: arbNonNegative(), height: arbNonNegative() }),
+          crop: all({ x: arbCoordinate(), y: arbCoordinate(), width: arbLength(), height: arbLength() }),
         },
         ['strokes', 'width', 'height', 'resourceId', 'scaleMode'],
       );
@@ -595,7 +622,7 @@ function arbNode(id: string, type: NodeType, children: readonly string[], ctx: C
           container,
           all({
             axis: fc.constantFrom('vertical' as const, 'horizontal' as const, 'both' as const),
-            viewport: all({ x: arbNumber(), y: arbNumber(), width: arbNonNegative(), height: arbNonNegative() }),
+            viewport: all({ x: arbCoordinate(), y: arbCoordinate(), width: arbLength(), height: arbLength() }),
           }),
         )
         .map(([c, o]) => ({ ...c, ...o }));
@@ -621,8 +648,8 @@ const arbResource = ({ id, kind }: { id: string; kind: ResourceKind }): fc.Arbit
       kind: fc.constant(kind),
       mime: fc.string({ maxLength: 10 }),
       byteLength: fc.nat(),
-      width: arbNonNegative(),
-      height: arbNonNegative(),
+      width: arbLength(),
+      height: arbLength(),
     },
     ['id', 'kind', 'mime', 'byteLength'],
   ) as fc.Arbitrary<Resource>;
@@ -803,7 +830,7 @@ export function arbDocument({ maxNodes = 20, maxPages = 3 }: ArbDocumentOptions 
       for (const { id, extra } of instanceOrder) {
         materializeAt(doc, id, extra);
       }
-      return doc;
+      return withNullPrototypes(doc); // as a loaded document
     });
   });
 }

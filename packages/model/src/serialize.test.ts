@@ -1,9 +1,9 @@
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDocument } from './factories';
 import { NODE_TYPES, type Node } from './schema';
 import { sequentialIds } from './ids';
-import { canonicalStringify, deserialize, serialize } from './serialize';
+import { canonicalStringify, deserialize, MAX_JSON_ERROR_LENGTH, serialize } from './serialize';
 import { arbDocument, reverseKeyOrder, sampleDocument } from './testing';
 import { validateDocument } from './validate';
 
@@ -59,6 +59,36 @@ describe('serialize / deserialize', () => {
     const result = deserialize('{"schemaVersion": 1,');
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error.kind).toBe('json');
+  });
+
+  it.each([
+    ['ESC', '\u001b', '\\u001b'],
+    ['BEL', '\u0007', '\\u0007'],
+    ['DEL', '\u007f', '\\u007f'],
+    ['a C1 control', '\u009b', '\\u009b'],
+    ['U+2028', '\u2028', '\\u2028'],
+    ['U+2029', '\u2029', '\\u2029'],
+  ])('escapes %s where the syntax error is', (_, raw, escaped) => {
+    const result = deserialize(`[1,${raw}]`);
+    if (result.ok || result.error.kind !== 'json') {
+      throw new Error('expected a json load error');
+    }
+    // oxlint-disable-next-line no-control-regex
+    expect(result.error.message).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
+    expect(result.error.message).toContain(escaped);
+  });
+
+  it('cuts a long engine message', () => {
+    // Other engines may quote a whole token, so fake one.
+    const parse = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => {
+      throw new SyntaxError('x'.repeat(10_000));
+    });
+    const result = deserialize('x');
+    parse.mockRestore();
+    expect(result).toStrictEqual({
+      ok: false,
+      error: { kind: 'json', message: 'x'.repeat(MAX_JSON_ERROR_LENGTH) + '…' },
+    });
   });
 
   it.each(['"__proto__"', '"\\u005f_proto__"'])('rejects a %s key instead of dropping it', (key) => {

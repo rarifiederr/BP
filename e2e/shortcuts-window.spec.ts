@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DESKTOP_PORT } from './ports';
 import { artboard } from './support/doc';
+import { closeHome } from './support/home';
 import { hooks } from './support/hooks';
 import { pressKeys, type Keys } from './support/keys';
 import { idle, open, pageErrors } from './support/page';
+import { appReady } from './support/ready';
 
 // The Keyboard Shortcuts window in the web build (issue #12, slice 12d; docs/ui/keyboard-shortcuts-window.md section 7).
 // The list is read against `__bpTest.keymap.bindings()`, and keys pressed under it against `__bpTest.keymap.log()`.
@@ -384,14 +386,18 @@ test.describe('in the macOS desktop app', () => {
       const calls: Call[] = [];
       const invoke = async (cmd: string, args: Record<string, unknown>) => {
         calls.push({ cmd, args });
-        return null;
+        return cmd === 'recent_list' ? [] : null; // an empty recent files list (ADR 0022 §8)
       };
       Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
       Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
       Object.assign(window, { calls, __TAURI_INTERNALS__: { invoke, transformCallback: () => 1 } });
     });
     await page.goto(`http://127.0.0.1:${DESKTOP_PORT}/`);
-    await expect.poll(async () => (await commands(page)).sort()).toEqual(['menu_set', 'window_guard_close']);
+    await expect
+      .poll(async () => (await commands(page)).sort())
+      .toEqual(['menu_set', 'recent_list', 'recovery_claim', 'window_guard_close']);
+    await appReady(page);
+    await closeHome(page);
   }
 
   const commands = (page: Page) => page.evaluate(() => (window as unknown as Desktop).calls.map((c) => c.cmd));

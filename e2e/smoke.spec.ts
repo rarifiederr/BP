@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { DESKTOP_PORT, WEB_PORT } from './ports';
+import { closeHome } from './support/home';
+import { appReady } from './support/ready';
 
 const entries = [
-  { name: 'web', url: `http://127.0.0.1:${WEB_PORT}/` },
+  { name: 'web', url: `http://127.0.0.1:${WEB_PORT}/?home=0` },
   { name: 'desktop', url: `http://127.0.0.1:${DESKTOP_PORT}/` },
 ];
 
@@ -21,12 +23,20 @@ for (const { name, url } of entries) {
         // A browser has no Rust side, so this stands in for what Tauri puts in the page; it records the commands.
         await page.addInitScript(() => {
           const commands: string[] = [];
-          const invoke = async (cmd: string) => void commands.push(cmd);
+          // The recent files list is empty (ADR 0022 §8); every other command answers null.
+          const invoke = async (cmd: string) => {
+            commands.push(cmd);
+            return cmd === 'recent_list' ? [] : null;
+          };
           Object.assign(window, { commands, __TAURI_INTERNALS__: { invoke, transformCallback: () => 1 } });
         });
       }
 
       await page.goto(url);
+      await appReady(page);
+      if (name === 'desktop') {
+        await closeHome(page);
+      }
       await expect(page).toHaveTitle('Blank Page');
 
       const canvas = page.getByTestId('canvas');
@@ -46,9 +56,10 @@ for (const { name, url } of entries) {
 
       if (name === 'desktop') {
         // Without this call, closing the window would not ask about unsaved changes (ADR 0016).
-        expect(await page.evaluate(() => (window as unknown as { commands: string[] }).commands)).toEqual([
-          'window_guard_close',
-        ]);
+        // `recovery_claim` looks for unsaved work to restore (ADR 0021), and `recent_list` reads File > Open Recent
+        // (ADR 0022). They have no fixed order.
+        const commands = await page.evaluate(() => (window as unknown as { commands: string[] }).commands);
+        expect([...commands].sort()).toEqual(['recent_list', 'recovery_claim', 'window_guard_close']);
       }
       expect(errors).toEqual([]);
     });

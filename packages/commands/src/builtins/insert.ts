@@ -1,5 +1,6 @@
 import {
   checkInserted,
+  findForbiddenKey,
   isContainer,
   NodeSchema,
   REF_FIELDS,
@@ -58,7 +59,8 @@ function checkIds(doc: BpDocument, nodes: readonly Node[]): Map<NodeId, Node> {
     if (ownNode(doc.nodes, node.id)) {
       fail('duplicate_id', `node "${node.id}" already exists`);
     }
-    if (node.id in doc.nodes) {
+    // Names every plain object answers to: overrides and `overridden` are plain records keyed by node id.
+    if (node.id in Object.prototype) {
       fail('invalid_args', `"${node.id}" is a reserved id`);
     }
     if (subtree.has(node.id)) {
@@ -433,7 +435,7 @@ function overlay<T>(base: Readonly<Record<string, T>>, changed: ReadonlyMap<stri
   const own = (key: string | symbol): key is string =>
     typeof key === 'string' && (changed.has(key) || Object.hasOwn(base, key));
   const read = (key: string) => (changed.has(key) ? changed.get(key) : base[key]);
-  return new Proxy({} as Record<string, T>, {
+  return new Proxy(Object.create(null) as Record<string, T>, {
     get: (_, key) => (own(key) ? read(key) : undefined),
     has: (_, key) => own(key),
     ownKeys: () => [...Object.keys(base).filter((key) => !changed.has(key)), ...changed.keys()],
@@ -452,14 +454,9 @@ function frozenClone<T>(value: T): T {
   }
   if (typeof value === 'object' && value !== null) {
     const copy: Record<string, unknown> = {};
+    // No key is `__proto__`: `isArgs` refused that.
     for (const key of Object.keys(value)) {
-      const item = frozenClone((value as Record<string, unknown>)[key]);
-      if (key === '__proto__') {
-        // A plain assignment would set the prototype; keep it an own key, as JSON.parse does.
-        Object.defineProperty(copy, key, { value: item, enumerable: true, writable: true, configurable: true });
-      } else {
-        copy[key] = item;
-      }
+      copy[key] = frozenClone((value as Record<string, unknown>)[key]);
     }
     return Object.freeze(copy) as T;
   }
@@ -484,6 +481,8 @@ export const nodeInsert = defineCommand<InsertArgs>({
   label: (args) => labelFor(args.node.type),
   isArgs: (a): a is InsertArgs =>
     isObject(a) &&
+    // zod drops a `__proto__` member instead of refusing it, and the saved file couldn't be opened again.
+    findForbiddenKey(a) === null &&
     typeof a.parentId === 'string' &&
     (a.index === undefined || (Number.isInteger(a.index) && (a.index as number) >= 0)) &&
     NodeSchema.safeParse(a.node).success &&

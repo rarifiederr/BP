@@ -1,12 +1,16 @@
-import type { z } from 'zod';
+import { z } from 'zod';
+import { findLimitViolation } from './check-limits';
 import type { ValidationIssue } from './errors';
+import { findForbiddenKey, FORBIDDEN_KEY_MESSAGE, withNullPrototypes } from './safe-keys';
 import {
   CELL_KEY_PATTERN,
   describe,
   DocumentSchema,
   isContainer,
-  MAX_GRID_CELLS,
+  NUMBER_LIMITS,
   NODE_KEYS,
+  NodeIdSchema,
+  NodeSchema,
   type BpDocument,
   type Node,
   type NodeOf,
@@ -42,29 +46,103 @@ export function toPointer(path: readonly PathSegment[]): string {
   return path.map((s) => '/' + escapeSegment(String(s))).join('');
 }
 
+/** Writes C0/C1 control characters and U+2028/U+2029 as `\uXXXX`. */
+export function escapeControlChars(text: string): string {
+  return text.replace(CONTROL_CHARS, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+
 function escapeSegment(segment: string): string {
   const short = segment.length > MAX_SEGMENT_LENGTH ? segment.slice(0, MAX_SEGMENT_LENGTH) + '…' : segment;
-  return short
-    .replaceAll('~', '~0')
-    .replaceAll('/', '~1')
-    .replace(CONTROL_CHARS, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  return escapeControlChars(short.replaceAll('~', '~0').replaceAll('/', '~1'));
+}
+
+/**
+ * {@link DocumentSchema} with the nodes left unparsed: {@link validateDocument} parses them one by one so it can stop
+ * early. Exported for tests only; the JSON Schema is generated from `DocumentSchema`.
+ */
+export const DocumentShellSchema = DocumentSchema.extend({ nodes: z.record(NodeIdSchema, z.unknown()) });
+
+/**
+ * The first document limit (`DOCUMENT_LIMITS`, code `limit_exceeded`) or number range (`NUMBER_LIMITS`, code
+ * `out_of_range`) that `doc` breaks, or null. One O(nodes) walk without zod, for writers, so they never produce a
+ * document that {@link validateDocument} refuses.
+ */
+export function checkDocumentLimits(doc: BpDocument): ValidationIssue | null {
+  return toLimitIssue(findLimitViolation(doc));
+}
+
+function toLimitIssue(found: ReturnType<typeof findLimitViolation>): ValidationIssue | null {
+  return found && { path: toPointer(found.path), code: found.code, message: found.message };
+}
+
+/** Longest path, in segments, reported for a forbidden key: its depth is bounded by nothing else. */
+const MAX_PATH_SEGMENTS = 16;
+
+/** The issue for an own `__proto__` member anywhere in `input`, which zod would drop without a word, or null. */
+function forbiddenKeyIssue(input: unknown): ValidationIssue | null {
+  let path = findForbiddenKey(input);
+  if (path === null) {
+    return null;
+  }
+  if (path.length > MAX_PATH_SEGMENTS) {
+    path = [...path.slice(0, MAX_PATH_SEGMENTS - 2), '…', ...path.slice(-1)];
+  }
+  return { path: toPointer(path), code: 'forbidden_key', message: FORBIDDEN_KEY_MESSAGE };
 }
 
 /**
  * Validates an unknown value as a current-version document: shape (zod) first, then
- * {@link checkReferences}. Never repairs anything.
+ * {@link checkReferences}. Never repairs anything. `nodes` and `resources` of the result have no prototype.
+ *
+ * Over-long input is refused before zod sees it, with that single issue: zod parses every element of a record or array
+ * before it looks at the length, so a huge invalid one would collect millions of issues. String lengths are left to the
+ * schema.
+ *
+ * An own `__proto__` member at any depth is refused next, also before zod (`forbidden_key`).
  */
 export function validateDocument(input: unknown): ValidationResult {
-  const parsed = DocumentSchema.safeParse(input, { error: missingFieldMessage });
-  if (!parsed.success) {
-    return { ok: false, kind: 'schema', issues: fromZodIssues(parsed.error.issues) };
+  const refused =
+    toLimitIssue(findLimitViolation(input, { strings: false, numbers: false })) ?? forbiddenKeyIssue(input);
+  if (refused !== null) {
+    return { ok: false, kind: 'schema', issues: [refused] };
   }
-  const issues = checkReferences(parsed.data);
+  const shape = parseShape(input);
+  if (!shape.ok) {
+    return { ok: false, kind: 'schema', issues: shape.issues };
+  }
+  const issues = checkReferences(shape.doc);
   if (issues.length > 0) {
     return { ok: false, kind: 'reference', issues };
   }
-  return { ok: true, doc: parsed.data };
+  return { ok: true, doc: shape.doc };
 }
+
+/** The shell first, then node by node until there are {@link MAX_ISSUES} issues. */
+function parseShape(input: unknown): { ok: true; doc: BpDocument } | { ok: false; issues: ValidationIssue[] } {
+  const shell = DocumentShellSchema.safeParse(input, { error: missingFieldMessage });
+  const issues = shell.success ? [] : fromZodIssues(shell.error.issues);
+  const entries: [string, Node][] = [];
+  const nodes = isRecord(input) && isRecord(input.nodes) ? input.nodes : {};
+  for (const id of Object.keys(nodes)) {
+    if (issues.length >= MAX_ISSUES) {
+      break;
+    }
+    const parsed = NodeSchema.safeParse(nodes[id], { error: missingFieldMessage });
+    if (parsed.success) {
+      entries.push([id, parsed.data]);
+    } else if (NodeIdSchema.safeParse(id).success) {
+      // A bad key is already in the shell's issues; its value isn't reported.
+      issues.push(...fromZodIssues(parsed.error.issues, ['nodes', id]));
+    }
+  }
+  if (!shell.success || issues.length > 0) {
+    return { ok: false, issues: issues.slice(0, MAX_ISSUES) };
+  }
+  return { ok: true, doc: withNullPrototypes({ ...shell.data, nodes: Object.fromEntries(entries) }) };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function missingFieldMessage(iss: z.core.$ZodRawIssue): string | undefined {
   if (iss.code === 'invalid_type' && iss.input === undefined) {
@@ -73,24 +151,50 @@ function missingFieldMessage(iss: z.core.$ZodRawIssue): string | undefined {
   return undefined;
 }
 
-function fromZodIssues(zodIssues: readonly z.core.$ZodIssue[]): ValidationIssue[] {
+function fromZodIssues(zodIssues: readonly z.core.$ZodIssue[], prefix: readonly PathSegment[] = []): ValidationIssue[] {
   const out: ValidationIssue[] = [];
   for (const iss of zodIssues) {
+    if (out.length >= MAX_ISSUES) {
+      break;
+    }
+    const path = [...prefix, ...iss.path];
     if (iss.code === 'unrecognized_keys') {
-      for (const key of iss.keys) {
-        out.push({ path: toPointer([...iss.path, key]), code: iss.code, message: `unknown key ${describe(key)}` });
+      for (const key of iss.keys.slice(0, MAX_ISSUES)) {
+        out.push({ path: toPointer([...path, key]), code: iss.code, message: `unknown key ${describe(key)}` });
       }
+      continue;
+    }
+    // A record key that is too long is reported inside an `invalid_key` issue.
+    const limit = limitMessage(iss.code === 'invalid_key' ? iss.issues[0] : iss);
+    if (limit !== undefined) {
+      out.push({ path: toPointer(path), code: 'limit_exceeded', message: limit });
+    } else if ((iss.code === 'too_big' || iss.code === 'too_small') && isNumberOrigin(iss.origin)) {
+      // The schema's own message (`numberIn`) names the range and the value.
+      out.push({ path: toPointer(path), code: 'out_of_range', message: iss.message });
     } else if (iss.code === 'invalid_key') {
       out.push({
-        path: toPointer(iss.path),
+        path: toPointer(path),
         code: iss.code,
         message: `invalid key: ${iss.issues[0]?.message ?? iss.message}`,
       });
     } else {
-      out.push({ path: toPointer(iss.path), code: iss.code, message: iss.message });
+      out.push({ path: toPointer(path), code: iss.code, message: iss.message });
     }
   }
   return out.slice(0, MAX_ISSUES);
+}
+
+const isNumberOrigin = (origin: string): boolean => origin === 'number' || origin === 'int';
+
+/** For the `too_big` of a string or array length (not an exact length, not a number), its bounded message. */
+function limitMessage(iss: z.core.$ZodIssue | undefined): string | undefined {
+  if (iss?.code !== 'too_big' || iss.exact === true) {
+    return undefined;
+  }
+  if (iss.origin === 'string') {
+    return `longer than ${iss.maximum} characters`;
+  }
+  return iss.origin === 'array' ? `more than ${iss.maximum} items` : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -466,11 +570,11 @@ export const PLACEMENT_CHECKS: readonly PlacementCheck[] = [
   {
     code: 'grid_too_large',
     check: (node) =>
-      node.type === 'repeatGrid' && node.columns * node.rows > MAX_GRID_CELLS
+      node.type === 'repeatGrid' && node.columns * node.rows > NUMBER_LIMITS.maxGridCells
         ? [
             problem(
               [],
-              `${node.columns} columns × ${node.rows} rows = ${node.columns * node.rows} cells, more than ${MAX_GRID_CELLS}`,
+              `${node.columns} columns × ${node.rows} rows = ${node.columns * node.rows} cells, more than ${NUMBER_LIMITS.maxGridCells}`,
             ),
           ]
         : [],

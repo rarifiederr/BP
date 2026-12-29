@@ -1,6 +1,7 @@
 export * from './schema';
 export { randomIds, sequentialIds, type IdGenerator } from './ids';
 export {
+  checkDocumentLimits,
   checkInserted,
   checkReferences,
   createCheckContext,
@@ -30,6 +31,7 @@ export {
 } from './validate';
 export { materializeInstance, type MaterializedInstance } from './symbols';
 export type { LoadError, ValidationIssue } from './errors';
+export { findForbiddenKey, nullRecord, rejectProtoKey, withNullPrototypes } from './safe-keys';
 export { canonicalStringify, deserialize, serialize, type DeserializeResult } from './serialize';
 export { migrate, type MigrateResult, type Migration } from './migrate';
 export { MIGRATIONS } from './migrations';
