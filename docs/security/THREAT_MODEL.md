@@ -327,7 +327,7 @@ and the time limit.
   never the error object or its `cause` (`runtime.ts`, `recovery.ts`).
 - **Gap:** the `message` of a `json` load error is the engine's own `SyntaxError` text, and V8 quotes a few characters
   of the input in it without escaping them (checked: BEL, ESC and U+2028 come through). It is short and reaches only the
-  console, in `detail.loadError`, never a dialog. Not tracked in an issue yet.
+  console, in `detail.loadError`, never a dialog. Tracked in #247.
 
 ### 5.8 Open findings and accepted risks for loading
 
