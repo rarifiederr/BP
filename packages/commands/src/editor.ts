@@ -251,17 +251,23 @@ export function createEditor(opts: EditorOptions): Editor {
     return point;
   }
 
-  function applyEntry(patches: readonly Patch[], target: Selection): void {
-    doc = applyPatches(doc, patches as Patch[]);
-    selection = resolveSelection(doc, target);
+  /**
+   * What applying `patches` would give. Changes nothing: `applyPatches` can throw (Immer refuses a `constructor` path
+   * segment, #243), so callers move history and state only after this returns.
+   */
+  function applyEntry(patches: readonly Patch[], target: Selection): { doc: BpDocument; selection: Selection } {
+    const nextDoc = applyPatches(doc, patches as Patch[]);
+    return { doc: nextDoc, selection: resolveSelection(nextDoc, target) };
   }
 
   function cancel(): void {
     const g = gesture as Gesture;
-    const inverse = g.inversePatches;
+    // Restore the stored document instead of applying the inverse patches, which can throw (#243).
+    const nextSelection = resolveSelection(g.documentBefore, g.selectionBefore);
     gesture = null;
-    applyEntry(inverse, g.selectionBefore);
-    commit({ source: 'cancel', patches: inverse });
+    doc = g.documentBefore;
+    selection = nextSelection;
+    commit({ source: 'cancel', patches: g.inversePatches });
   }
 
   function finish(): void {
@@ -312,11 +318,14 @@ export function createEditor(opts: EditorOptions): Editor {
         cancel();
         return true;
       }
-      const entry: HistoryEntry | undefined = history.popUndo();
+      const entry: HistoryEntry | undefined = history.undoTop;
       if (!entry) {
         return false;
       }
-      applyEntry(entry.inversePatches, entry.selectionBefore);
+      const next = applyEntry(entry.inversePatches, entry.selectionBefore);
+      history.popUndo();
+      doc = next.doc;
+      selection = next.selection;
       commit({ source: 'undo', patches: entry.inversePatches });
       return true;
     },
@@ -324,11 +333,14 @@ export function createEditor(opts: EditorOptions): Editor {
       if (gesture) {
         return false;
       }
-      const entry = history.popRedo();
+      const entry = history.redoTop;
       if (!entry) {
         return false;
       }
-      applyEntry(entry.patches, entry.selectionAfter);
+      const next = applyEntry(entry.patches, entry.selectionAfter);
+      history.popRedo();
+      doc = next.doc;
+      selection = next.selection;
       commit({ source: 'redo', patches: entry.patches });
       return true;
     },
