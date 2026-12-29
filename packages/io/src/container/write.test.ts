@@ -2,8 +2,10 @@
 // oxlint-disable vitest/expect-expect -- many tests assert through expectRejection / expectRoundTrip
 import {
   canonicalStringify,
+  clampTo,
   deserialize,
   DOCUMENT_LIMITS,
+  NUMBER_RANGES,
   SCHEMA_VERSION,
   serialize,
   type BpDocument,
@@ -86,6 +88,17 @@ describe('writeBp → readBp round trip (#8)', () => {
       throw new Error(JSON.stringify(loaded.error));
     }
     const { doc, resources } = await withRealResources(loaded.doc);
+    await expectRoundTrip(doc, resources);
+  });
+
+  // io may not depend on commands, so this sets what `node.move` writes when it stops at the edges (#239).
+  it('keeps translations clamped to the coordinate bounds', async () => {
+    const { coordinate } = NUMBER_RANGES;
+    const { doc, resources } = await withRealResources(sampleDocument());
+    const node = doc.nodes.n2 as BpDocument['nodes'][string];
+    node.transform[4] = clampTo(coordinate, Infinity);
+    node.transform[5] = clampTo(coordinate, -Infinity);
+    expect(node.transform.slice(4)).toEqual([coordinate.max, coordinate.min]);
     await expectRoundTrip(doc, resources);
   });
 
