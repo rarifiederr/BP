@@ -76,6 +76,28 @@ describe('matchesMime (System Architect review of #142)', () => {
   });
 });
 
+describe('MP4 major brand (#84)', () => {
+  const mp4 = (brand: string) => bytes(0, 0, 0, 0x18, 'ftyp', brand, 0, 0, 0, 0);
+
+  it.each(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V '])('accepts %j', (brand) => {
+    expect(matchesMime(mp4(brand), 'video/mp4')).toBe(true);
+    expect(sniffMime(mp4(brand))).toBe('video/mp4');
+  });
+
+  it.each([
+    ['QuickTime', mp4('qt  ')],
+    ['HEIC', mp4('heic')],
+    ['HEIF', mp4('mif1')],
+    ['AVIF', mp4('avif')],
+    ['a brand in the wrong case', mp4('ISOM')],
+    ['ftyp without a brand', bytes(0, 0, 0, 0x18, 'ftyp')],
+    ['11 bytes, one short of the brand', bytes(0, 0, 0, 0x18, 'ftypiso')],
+  ])('refuses %s', (_, input) => {
+    expect(matchesMime(input, 'video/mp4')).toBe(false);
+    expect(sniffMime(input)).toBeUndefined();
+  });
+});
+
 describe('RESOURCE_MIME_TYPES', () => {
   it('allows exactly the types of ADR 0012 §6', () => {
     expect(RESOURCE_MIME_TYPES).toEqual({
