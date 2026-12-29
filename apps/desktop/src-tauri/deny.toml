@@ -25,9 +25,9 @@ exceptions = [
     { crate = "selectors", allow = ["MPL-2.0"] },
     # Ships in the app, unmodified.
     { crate = "option-ext", allow = ["MPL-2.0"] },
-    # Pending Lance's sign-off (PR #185): this license is not on the allow-list.
+    # Approved by Lance on 2026-12-29 (PR #185), for this crate only; the LLVM exception only adds permissions.
     # Build-time only on Linux (system-deps -> cfg-expr -> target-lexicon).
-    # { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]
 
 [licenses.private]
