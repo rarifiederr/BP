@@ -46,12 +46,14 @@ export function toPointer(path: readonly PathSegment[]): string {
   return path.map((s) => '/' + escapeSegment(String(s))).join('');
 }
 
+/** Writes C0/C1 control characters and U+2028/U+2029 as `\uXXXX`. */
+export function escapeControlChars(text: string): string {
+  return text.replace(CONTROL_CHARS, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+
 function escapeSegment(segment: string): string {
   const short = segment.length > MAX_SEGMENT_LENGTH ? segment.slice(0, MAX_SEGMENT_LENGTH) + '…' : segment;
-  return short
-    .replaceAll('~', '~0')
-    .replaceAll('/', '~1')
-    .replace(CONTROL_CHARS, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  return escapeControlChars(short.replaceAll('~', '~0').replaceAll('/', '~1'));
 }
 
 /**
