@@ -16,6 +16,7 @@ import {
   type ZipEntryInput,
 } from '../testing/zip';
 import { BpFormatError, type BpFormatErrorCode, type BpFormatErrorDetail } from './errors';
+import { sha256Hex } from './hash';
 import { DEFAULT_LIMITS } from './limits';
 import { readBp } from './read';
 import { writeBp } from './write';
@@ -660,6 +661,22 @@ describe('resources (#84)', () => {
   it('rejects PNG bytes declared as image/jpeg', async () => {
     const lie = edited((d) => ((d.resources[image.id] as Resource).mime = 'image/jpeg'));
     await expectRejection(readBp(await build({ document: lie })), 'resource_mismatch', { resourceId: image.id });
+  });
+
+  it('rejects QuickTime bytes declared as video/mp4', async () => {
+    const video = Object.values(doc.resources).find((r) => r.kind === 'video') as Resource;
+    const bytes = fakeResourceBytes('video/mp4', 3);
+    bytes.set(new TextEncoder().encode('qt  '), 8);
+    // Length and hash are right, so only the brand can fail.
+    const id = await sha256Hex(bytes);
+    const document = serialize(edited((d) => ((d.resources[video.id] as Resource).byteLength = bytes.length)));
+    const files = new Map(resources).set(id, bytes);
+    files.delete(video.id);
+    await expectRejection(
+      readBp(await build({ document: document.replaceAll(video.id, id), files })),
+      'resource_mismatch',
+      { resourceId: id },
+    );
   });
 
   it.each(['image/svg+xml', 'text/html', 'video/mp4', ''])('rejects %j on an image resource', async (mime) => {
