@@ -22,13 +22,19 @@ function matches(bytes: Uint8Array, pattern: readonly (number | undefined)[], of
 
 const ascii = (s: string): number[] => Array.from(s, (c) => c.charCodeAt(0));
 
+/**
+ * MP4 major brands (bytes 8–11). `ftyp` at offset 4 alone is any ISO base media file, QuickTime, HEIC and AVIF
+ * included, so only these brands are `video/mp4`.
+ */
+const MP4_BRANDS = ['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V '];
+
 const SIGNATURES: readonly { mime: string; pattern: readonly (number | undefined)[]; offset?: number }[] = [
   { mime: 'image/png', pattern: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
   { mime: 'image/jpeg', pattern: [0xff, 0xd8, 0xff] },
   { mime: 'image/gif', pattern: ascii('GIF87a') },
   { mime: 'image/gif', pattern: ascii('GIF89a') },
   { mime: 'image/webp', pattern: [...ascii('RIFF'), undefined, undefined, undefined, undefined, ...ascii('WEBP')] },
-  { mime: 'video/mp4', pattern: ascii('ftyp'), offset: 4 },
+  ...MP4_BRANDS.map((brand) => ({ mime: 'video/mp4', pattern: ascii(`ftyp${brand}`), offset: 4 })),
   { mime: 'font/ttf', pattern: [0x00, 0x01, 0x00, 0x00] },
   { mime: 'font/ttf', pattern: ascii('true') },
   { mime: 'font/otf', pattern: ascii('OTTO') },
