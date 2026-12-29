@@ -8,7 +8,7 @@ import { testRegistry } from './testing';
 // The real `applyPatches`, wrapped so one call can be made to throw.
 vi.mock('immer', async (importOriginal) => {
   const immer = await importOriginal<typeof import('immer')>();
-  return { ...immer, applyPatches: vi.fn(immer.applyPatches) };
+  return { ...immer, applyPatches: vi.fn<typeof immer.applyPatches>(immer.applyPatches) };
 });
 
 /** A loadable document with a rectangle whose id Immer refuses as an intermediate patch path segment (#243). */
