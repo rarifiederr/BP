@@ -129,12 +129,21 @@ describe('nodes and resources have no prototype (#83)', () => {
     expect(JSON.parse(serialize(doc))).toMatchObject({ nodes: {}, resources: {} });
   });
 
-  it('keeps an id like "constructor" that a document really has', () => {
+  it('refuses a document with a node id "constructor" (#243)', () => {
     const doc = sampleDocument();
     doc.nodes['constructor'] = createNode('rectangle', { id: 'constructor' });
     doc.pages[0]!.children.push('constructor');
     const loaded = deserialize(serialize(doc));
-    expect((loaded as { doc: BpDocument }).doc.nodes['constructor']?.type).toBe('rectangle');
+    expect(loaded).toMatchObject({
+      ok: false,
+      error: {
+        kind: 'schema',
+        issues: [
+          { path: '/pages/0/children/3', code: 'reserved_id', message: 'the id "constructor" is reserved' },
+          { path: '/nodes/constructor', code: 'reserved_id', message: 'the id "constructor" is reserved' },
+        ],
+      },
+    });
   });
 
   it('withNullPrototypes restores them after a structured-clone-like copy, and otherwise returns its argument', () => {

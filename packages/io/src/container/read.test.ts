@@ -443,6 +443,31 @@ describe('document limits (#81)', () => {
   });
 });
 
+describe('reserved ids (#243)', () => {
+  it('rejects a node id "constructor" as invalid_document with reserved_id', async () => {
+    const document = edited((d) => {
+      d.nodes['constructor'] = { ...d.nodes['n2']!, id: 'constructor' };
+      d.pages[0]!.children.push('constructor');
+    });
+    const error = await expectRejection(readBp(await build({ document })), 'invalid_document', {
+      entry: 'document.json',
+    });
+    expect(error.detail.loadError).toMatchObject({ kind: 'schema' });
+    const loadError = error.detail.loadError as { issues: { path: string; code: string }[] };
+    expect(loadError.issues.map((i) => [i.path, i.code])).toContainEqual(['/nodes/constructor', 'reserved_id']);
+  });
+
+  it('rejects an artboard id "constructor" as corrupt, since the manifest lists it', async () => {
+    const document = edited((d) => {
+      d.nodes['constructor'] = { ...d.nodes['n1']!, id: 'constructor' };
+      delete d.nodes['n1'];
+      d.pages[0]!.children[0] = 'constructor';
+    });
+    const manifest = (m: Record<string, unknown>) => ({ ...m, artboards: [{ id: 'constructor', pageId: 'p1' }] });
+    await expectRejection(readBp(await build({ document, manifest })), 'corrupt', { entry: 'manifest.json' });
+  });
+});
+
 describe('numeric bounds (#82)', () => {
   it('rejects a hand-made document with width 1e308 as invalid_document', async () => {
     const document = edited((d) => void ((d.nodes.n2 as { width: number }).width = 1e308));

@@ -11,6 +11,7 @@ import {
   NODE_KEYS,
   NodeIdSchema,
   NodeSchema,
+  RESERVED_ID_PATTERN,
   type BpDocument,
   type Node,
   type NodeOf,
@@ -164,9 +165,12 @@ function fromZodIssues(zodIssues: readonly z.core.$ZodIssue[], prefix: readonly 
       }
       continue;
     }
-    // A record key that is too long is reported inside an `invalid_key` issue.
-    const limit = limitMessage(iss.code === 'invalid_key' ? iss.issues[0] : iss);
-    if (limit !== undefined) {
+    // A record key that is too long or reserved is reported inside an `invalid_key` issue.
+    const inner = iss.code === 'invalid_key' ? iss.issues[0] : iss;
+    const limit = limitMessage(inner);
+    if (inner?.code === 'invalid_format' && inner.pattern === String(RESERVED_ID_PATTERN)) {
+      out.push({ path: toPointer(path), code: 'reserved_id', message: inner.message });
+    } else if (limit !== undefined) {
       out.push({ path: toPointer(path), code: 'limit_exceeded', message: limit });
     } else if ((iss.code === 'too_big' || iss.code === 'too_small') && isNumberOrigin(iss.origin)) {
       // The schema's own message (`numberIn`) names the range and the value.

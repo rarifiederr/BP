@@ -1,5 +1,5 @@
 import { describe as suite, expect, it } from 'vitest';
-import { ColorSchema, describe, IdSchema, ResourceIdSchema, SCHEMA_VERSION } from './primitives';
+import { ColorSchema, describe, IdSchema, RESERVED_IDS, ResourceIdSchema, SCHEMA_VERSION } from './primitives';
 
 suite('primitives', () => {
   it('starts at schema version 1', () => {
@@ -28,5 +28,19 @@ suite('primitives', () => {
   ] as const)('%# rejects %j with a readable message', (schema, input, message) => {
     const result = schema.safeParse(input);
     expect(result.error?.issues[0]?.message).toMatch(message);
+  });
+
+  it('reserves exactly the ids Immer refuses (#243)', () => {
+    expect(RESERVED_IDS).toEqual(['__proto__', 'constructor', 'prototype']);
+    expect(Object.isFrozen(RESERVED_IDS)).toBe(true);
+  });
+
+  it.each(RESERVED_IDS)('rejects the reserved id %s', (id) => {
+    const result = IdSchema.safeParse(id);
+    expect(result.error?.issues.map((i) => i.message)).toEqual([`the id "${id}" is reserved`]);
+  });
+
+  it.each(['Constructor', 'constructors', '_proto_', 'toString', 'hasOwnProperty'])('accepts the id %s', (id) => {
+    expect(IdSchema.safeParse(id).success).toBe(true);
   });
 });

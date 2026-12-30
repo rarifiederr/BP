@@ -14,7 +14,7 @@ Every package reads the document: `commands` patches it with Immer, `render` dra
 ### 1. Document shape (normalized)
 
 ```ts
-type NodeId = string; // also PageId, ResourceId, AssetId…: /^[A-Za-z0-9_-]{1,64}$/
+type NodeId = string; // also PageId, ResourceId, AssetId…: /^[A-Za-z0-9_-]{1,64}$/, minus RESERVED_IDS (#243)
 
 interface BpDocument {
   // "BpDocument", not "Document", to avoid clashing with the DOM type
@@ -222,7 +222,7 @@ function deserialize(
 - **Structured clone does not.** Every receiver of a document sent through `postMessage` (today the read worker's caller) calls `withNullPrototypes`.
 - A document assembled by hand (spread, raw `JSON.parse`) doesn't have them until it is validated. This is defense in depth: **`Object.hasOwn` / `ownNode` stays the required lookup rule.** Records keyed by node id inside a node (`overridden`, `overrides`) are still plain objects.
 - An own `__proto__` member at any depth is refused: by `rejectProtoKey` for JSON text (a `json` error, or `corrupt` for a `.bp` manifest) and by `findForbiddenKey` for objects given to `validateDocument` (`forbidden_key`).
-- Reserving the id `constructor`, which Immer's `applyPatches` can't patch through, is tracked in #243.
+- The ids `__proto__`, `constructor` and `prototype` are reserved, because Immer's `applyPatches` can't patch through them: see "Reserved ids (#243)".
 
 ### 5. Migrations
 
@@ -392,6 +392,40 @@ Smallest choices made where the note above was silent or didn't fit the code:
 - **Save message.** `writeBp`'s `invalid_document` gets its own save text in `ui` (`file-errors.ts`): "This document contains a size, position or other value that Blank Page can't save. Undo your recent changes and try again."
 - **Existing tests whose data changed** (none is about extreme numbers): the `maxTextLength` row splits the over-long text into two runs (one run can't exceed the text limit now), the worst-case path helper lengthens the first number with leading zeros instead of digits, and the rejection rows for number ranges expect `out_of_range` instead of `too_small`/`too_big`.
 
+## Reserved ids (#243)
+
+A document whose node id is `constructor` validates and loads, but undoing an edit inside that node throws. Immer 11.2.14's `applyPatches` refuses a non-final path segment that is exactly `__proto__` or `constructor` (and `prototype` on a function). Inverse patches for `nodes.constructor.name` pass through that segment. Slice 243a (#250) made undo, redo and cancel atomic, so the failure no longer corrupts history, but the undo still fails. This section closes the cause.
+
+### Decision
+
+- **Reserved:** exactly `__proto__`, `constructor` and `prototype`, compared case-sensitively and as the whole id, which is how Immer compares them. `Constructor`, `constructors`, `toString` and `hasOwnProperty` stay valid, since Immer patches through them. They're exported from `primitives.ts` as the frozen tuple `RESERVED_IDS`.
+- **Where:** in `IdSchema` itself, so the rule covers every id kind and every place an id appears: node ids (`nodes` keys, `node.id`, every reference), page, interaction, symbol state, asset, flow and document ids, and the keys of records keyed by node id (`states[].overrides`, `overridden`, the inner keys of repeat grid `overrides`). Today only node-id keys can appear in a patch path, because the other id kinds sit in arrays that patches address by index. One rule is simpler and stays safe if a record is later keyed by another id kind. `ResourceIdSchema` (64 hex characters) and cell keys (`col,row`) can't spell these names, so they don't change. `node.insert` already parses nodes with `NodeSchema`, so it now refuses `prototype` too, which its `id in Object.prototype` check misses.
+- **How:** a second `.regex()` on `IdSchema`, `RESERVED_ID_PATTERN = /^(?!(?:__proto__|constructor|prototype)$)/`, after `ID_PATTERN`. It is a regex, not `.refine()`, because zod 4.6.7 writes two regexes as `allOf: [{ pattern }, { pattern }]` in the JSON Schema, so external tools see the rule (checked), and a refinement would be invisible there. It isn't folded into `ID_PATTERN` either, because the message would then wrongly say the id doesn't match `[A-Za-z0-9_-]{1,64}`. The message is `the id "constructor" is reserved` (through `describe`). `fromZodIssues` maps an `invalid_format` issue with this `pattern`, whether on its own or inside an `invalid_key` issue (record keys), to code **`reserved_id`**, at the id's pointer (`/nodes/constructor`, `/pages/0/children/2`, `/nodes/n5/overridden/constructor`).
+- **No `SCHEMA_VERSION` bump and no migration.** §5 allows narrowing at v1 before the first public release, as slice 2a (`wrong_resource_kind`), #81 and #82 did. There are no tags or releases. BP never generates these ids (`randomIds` makes 16 characters, `sequentialIds` makes `n1`…), `node.insert` already refuses `__proto__` and `constructor`, and no fixture uses them, so only hand-made files are affected. Those are refused with a clear issue, which #243's "Expected" allows. This replaces the v1→v2 plan in the #242 Architect review, which missed §5. After the first release, the same change would need v2 and a migration, and "Migration design" below records it.
+- **Load:** `deserialize` returns `{ kind: 'schema' }` with `reserved_id` issues. `readBp` returns `invalid_document`, which the UI shows with the existing "damaged" text. One exception: an artboard's id is also listed in the manifest's `artboards` (`NodeIdSchema`), so the strict manifest parse fails first with `corrupt`. That's the same user-facing text, and it's accepted. Newer files are unchanged (`versionTooNew` / `newer_version`).
+- **`editor.load()` calls `withNullPrototypes` (yes):** `doc = freeze(withNullPrototypes(next), true)`. This makes one sink for `createEditor` and `reset`, whatever their caller (tests, hand-built documents, future `postMessage` receivers). It returns its argument when the records are already null-prototype, so the production paths (`readBp`, `createDocument`) keep document identity and pay nothing. It doesn't fix #243 itself, since Immer checks the segment string, not the prototype. The editor still accepts unvalidated documents, and for those, 243a's atomic undo is the defense.
+
+### Tests (#62)
+
+- **`primitives.test.ts`:** `IdSchema` rejects each reserved id with `reserved_id` and the message above. It accepts `Constructor`, `constructors`, `_proto_`, `toString` and `hasOwnProperty`.
+- **`validate.test.ts` rejection rows:** a `constructor` node (key, `id`, page child) gives `reserved_id` at `/nodes/constructor` and `/pages/0/children/<i>`, with no other codes. One row each for a page id `__proto__`, an interaction id, a state id plus `defaultStateId`, a flow id, a document id `prototype`, and an `overridden` key. Update the message snapshot.
+- **#243 repro, refused:** `deserialize(serialize(doc))` of a document with rectangle `constructor` fails with `reserved_id`. This replaces `safe-keys.test.ts` "keeps an id like "constructor" that a document really has". `readBp` of such a file gives `invalid_document` whose `loadError` holds `reserved_id`, and with an artboard `constructor` it gives `corrupt`.
+- **The rule's boundary works (commands):** a document with nodes `toString` and `hasOwnProperty` loads through `deserialize`. `node.rename`, then `undo`, then `redo` give the expected document each time, and so does a gesture that is cancelled.
+- **`node.insert`** refuses a node id `prototype` and an interaction id `constructor` (`invalid_args`).
+- **`editor.load`:** `createEditor` and `reset` with plain-prototype records give a document whose `nodes` and `resources` have null prototypes. With records that already have null prototypes, `getState().document` is the document passed in.
+- **JSON Schema:** regenerate it. The `Id` def has both patterns. v1 fixtures and the arbitrary-document property still pass unchanged.
+- 243a's `atomic.test.ts` keeps its assertions. Only its helper changes: it used to load its document through `deserialize`, which now refuses it, so it builds the document without validation and still covers patch failures.
+
+### Migration design (not built; for a post-release equivalent)
+
+A v1→v2 step on raw JSON before validation would rename each reserved id to `<id>-<k>`, with the smallest `k ≥ 1` not already used by any id of any kind in the document, assigned in canonical (sorted-key) traversal order, so the result is deterministic and matches `ID_PATTERN`. It would rewrite: `nodes` keys and `nodes.*.id`; `pages[].children[]`; container `children[]`; group `maskId`; `interactions[].action.destinationId`; instance `masterId`; any node's `sourceId`; master `states[].overrides` keys; instance `overridden` keys; repeat grid `overrides[cell]` keys; `homeArtboardId`; `flows[].startArtboardId`; `assets.components[]`. Ids that nothing references are rewritten in place: `pages[].id`, `interactions[].id`, asset and flow ids, and the document `id`. For state ids it would rewrite `states[].id`, `defaultStateId` and the `stateId` of that master's instances. On the io side, the v1 manifest's `artboards[].id` and `pageId` would have to parse under the old pattern, and `writeBp` rewrites them on the next save. Guides (by index), selection (not saved) and resources (hex) hold no ids. The step must be total and pure: rewrite only values of the expected shape, leave everything else for the validator, never throw, and never mutate its input.
+
+### Out of scope
+
+- `pluginData` keys (on the document and on nodes) may be `constructor`. A future command that patches inside them would hit the same Immer refusal. Decide this with #53.
+- Other `Object.prototype` names: `node.insert` refuses them and the schema accepts them. That's harmless, because the stricter writer never produces a file the reader refuses.
+- `writeBp` running full validation (#233 covers limits only), a specific UI message for reserved ids, and the plugin API's id checks (#53).
+
 ## Test approach (#62, Vitest)
 
 - **Arbitraries** (`arbDocument({ maxNodes })`): generate a tree shape first (each new node picks a parent among earlier containers or a page root), then props per type; ids from `sequentialIds`; numbers from `fc.double({ noNaN: true, noDefaultInfinity: true })` with `-0` mapped to `0`; colors from 4 bytes; optional fields either omitted or set, never `undefined`.
@@ -406,7 +440,7 @@ Details settled while implementing slice 1; they refine the decision above witho
 
 - **Versions:** `zod` 4.6.7 (dependency) and `fast-check` 4.11.0 (devDependency), both pinned exactly.
 - **Unspecified enums:** text `align` is `'left' | 'center' | 'right'`. Path data `d` is empty or starts with `M`. `passThrough` is enforced by the schema (groups use `GroupBlendMode`), not by `checkReferences`.
-- **Errors:** `validateDocument` failures also carry `kind: 'schema' | 'reference'` so `deserialize` can build the `LoadError` directly. Shape issues use zod's `code` (`invalid_type`, `invalid_format`, `unrecognized_keys` (one issue per key, the key appended to `path`), `invalid_union`, `invalid_key`, `too_small`, `too_big`, `out_of_range` (a number outside its range), `invalid_value`); reference issues use `key_mismatch`, `duplicate_id`, `dangling_ref`, `wrong_ref_type`, `multiple_parents`, `orphan`, `cycle`, `artboard_not_root`, `mask_not_child`, `gaps_length_mismatch` (`layout.stack.gaps`, when present, must have children − 1 entries), `run_length_mismatch`, `stops_unsorted`, `missing_resource`. Descendants of an orphan or a cycle are not reported again; only the root cause is. Interaction destinations of `transition`/`autoAnimate`/`overlay` must be artboards; `scrollTo` may target any node.
+- **Errors:** `validateDocument` failures also carry `kind: 'schema' | 'reference'` so `deserialize` can build the `LoadError` directly. Shape issues use zod's `code` (`invalid_type`, `invalid_format`, `unrecognized_keys` (one issue per key, the key appended to `path`), `invalid_union`, `invalid_key`, `too_small`, `too_big`, `out_of_range` (a number outside its range), `invalid_value`, `reserved_id` (see "Reserved ids")); reference issues use `key_mismatch`, `duplicate_id`, `dangling_ref`, `wrong_ref_type`, `multiple_parents`, `orphan`, `cycle`, `artboard_not_root`, `mask_not_child`, `gaps_length_mismatch` (`layout.stack.gaps`, when present, must have children − 1 entries), `run_length_mismatch`, `stops_unsorted`, `missing_resource`. Descendants of an orphan or a cycle are not reported again; only the root cause is. Interaction destinations of `transition`/`autoAnimate`/`overlay` must be artboards; `scrollTo` may target any node.
 - **Bounded errors:** paths and messages never echo unbounded input: pointer segments are cut to 64 chars + `…`, echoed values go through `describe()` (40 chars, JSON-quoted), and control characters (C0, DEL, C1, U+2028/2029) are written as `\uXXXX`, so a hostile file can't flood the error dialog or forge log lines.
 - **`__proto__`:** zod's record parsing silently drops a `"__proto__"` member, so `deserialize` rejects that key (escaped or not) as a `json` error instead of losing data.
 - **Migrations:** a step whose output does not set `schemaVersion` to its `to` is reported as `versionInvalid`.
