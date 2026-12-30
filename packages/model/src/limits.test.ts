@@ -476,7 +476,10 @@ describe('schema limits', () => {
         return;
       }
       if (s.type === 'string' && s.enum === undefined && s.const === undefined) {
-        if (s.maxLength === undefined ? !bounded.includes(s.pattern) : !caps.has(s.maxLength)) {
+        // Two patterns (ids, #243) come out as `allOf`; one bounding pattern is enough.
+        const patterns: unknown[] = [s.pattern, ...((s.allOf ?? []) as Raw[]).map((part) => part.pattern)];
+        const byPattern = patterns.some((pattern) => bounded.includes(pattern as string));
+        if (s.maxLength === undefined ? !byPattern : !caps.has(s.maxLength)) {
           problems.push(`${at}: ${JSON.stringify(s)}`);
         }
       }
