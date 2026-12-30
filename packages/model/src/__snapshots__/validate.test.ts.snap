@@ -244,6 +244,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   "orphan subtree reports only its root": [
     "/nodes/og: node "og" is not listed by any page or container",
   ],
+  "orphaned master reports only the orphan, not every copy in its instances": [
+    "/nodes/n12: node "n12" is not listed by any page or container",
+  ],
   "overridden key "constructor"": [
     "/nodes/n15/overridden/constructor: the id "constructor" is reserved",
   ],
