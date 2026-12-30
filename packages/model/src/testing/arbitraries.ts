@@ -180,22 +180,12 @@ function arbInteraction(id: string, ctx: Context): fc.Arbitrary<Interaction> {
   }
   return all({
     id: fc.constant(id),
-    trigger: record(
-      {
-        type: fc.constantFrom(
-          'tap' as const,
-          'drag' as const,
-          'hover' as const,
-          'time' as const,
-          'keypress' as const,
-          'voice' as const,
-        ),
-        delay: arbSeconds(),
-        key: arbText(3),
-        utterance: arbText(),
-      },
-      ['type'],
-    ) as fc.Arbitrary<Interaction['trigger']>,
+    trigger: fc.oneof(
+      all({ type: fc.constantFrom('tap' as const, 'drag' as const, 'hover' as const) }),
+      all({ type: fc.constant('time' as const), delay: arbSeconds() }),
+      all({ type: fc.constant('keypress' as const), key: arbText(3) }),
+      all({ type: fc.constant('voice' as const), utterance: arbText() }),
+    ),
     action: fc.oneof(...actions),
   });
 }

@@ -178,14 +178,14 @@ const rows: Row[] = [
     where: 'trigger key',
     kind: 'string',
     path: ['nodes', rectId, 'interactions', 0, 'trigger', 'key'],
-    set: (d, n) => (node(d, rectId).interactions[0].trigger.key = x(n)),
+    set: (d, n) => (node(d, rectId).interactions[0].trigger = { type: 'keypress', key: x(n) }),
   },
   {
     limit: 'maxUtteranceLength',
     where: 'utterance',
     kind: 'string',
     path: ['nodes', rectId, 'interactions', 0, 'trigger', 'utterance'],
-    set: (d, n) => (node(d, rectId).interactions[0].trigger.utterance = x(n)),
+    set: (d, n) => (node(d, rectId).interactions[0].trigger = { type: 'voice', utterance: x(n) }),
   },
   // --- paint arrays ---
   {
