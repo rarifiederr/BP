@@ -33,8 +33,15 @@ export interface MaterializedInstance {
  * - Values are copied as they are in the master (its default state). Applying a state's or the
  *   instance's overrides is the caller's job.
  *
- * Throws a `TypeError` if `masterId` is not a symbolMaster in `doc`, or if `instanceId` is inside
- * that master (the copy would contain itself: a `symbol_cycle`).
+ * Throws a `TypeError` if `masterId` is not a symbolMaster in `doc`, if `instanceId` is inside
+ * that master (the copy would contain itself: a `symbol_cycle`), or on an id collision:
+ *
+ * - a copy's id is already in `doc.nodes`, is `instanceId`, or was generated for another copy;
+ * - an interaction id was generated for another copied interaction. Interaction ids are a separate
+ *   namespace from node ids, and are not compared with the interaction ids already in `doc`.
+ *
+ * So `ids` must return fresh ids: to re-materialize an instance with the same ids, pass a `doc`
+ * without its old copies.
  */
 export function materializeInstance(
   doc: BpDocument,
@@ -69,6 +76,22 @@ export function materializeInstance(
       `materializeInstance: instance "${instanceId}" is inside master "${masterId}" (a symbol cycle)`,
     );
   }
+  const newNodeIds = new Set<string>();
+  for (const id of idMap.values()) {
+    if (Object.hasOwn(doc.nodes, id) || id === instanceId || newNodeIds.has(id)) {
+      throw new TypeError(`materializeInstance: id collision on node id "${id}"`);
+    }
+    newNodeIds.add(id);
+  }
+  const newInteractionIds = new Set<string>();
+  const newInteractionId = (originalId: string) => {
+    const id = ids(originalId);
+    if (newInteractionIds.has(id)) {
+      throw new TypeError(`materializeInstance: id collision on interaction id "${id}"`);
+    }
+    newInteractionIds.add(id);
+    return id;
+  };
   const mapId = (id: string) => idMap.get(id) ?? id;
   const mapKeys = <V>(record: Record<string, V>): Record<string, V> =>
     Object.fromEntries(Object.entries(record).map(([k, v]) => [mapId(k), v]));
@@ -83,7 +106,7 @@ export function materializeInstance(
       copy.children = copy.children.map(mapId);
     }
     if (copy.interactions !== undefined) {
-      copy.interactions = copy.interactions.map((it) => ({ ...it, id: ids(it.id) }));
+      copy.interactions = copy.interactions.map((it) => ({ ...it, id: newInteractionId(it.id) }));
     }
     switch (copy.type) {
       case 'group':
