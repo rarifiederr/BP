@@ -728,7 +728,9 @@ export const PLACEMENT_CHECKS: readonly PlacementCheck[] = [
         return [];
       }
       const master = masterOf(ctx.nodeAt(instanceId) as NodeOf<'symbolInstance'>, ctx);
-      return master === undefined || ctx.isDescendant(node.sourceId, master.id)
+      // An unreached master is already reported (orphan or cycle), and nothing counts as inside it:
+      // one row per copy would only bury that root cause under the issue cap.
+      return master === undefined || !ctx.reached(master.id) || ctx.isDescendant(node.sourceId, master.id)
         ? []
         : [
             problem(

@@ -109,6 +109,41 @@ describe('materializeInstance', () => {
     expect(() => materializeInstance(doc, 'n12', 'n14')).toThrow(/symbol cycle/);
   });
 
+  it('throws on a node id collision', () => {
+    const doc = sampleDocument();
+    const collide = (ids: (originalId: string) => string) => () => materializeInstance(doc, 'n12', 'x', ids);
+    // Already in the document.
+    expect(collide((id) => (id === 'n14' ? 'n2' : 'fresh'))).toThrow(TypeError);
+    expect(collide((id) => (id === 'n14' ? 'n2' : 'fresh'))).toThrow('id collision on node id "n2"');
+    // The instance's own id, which the caller adds alongside the copies.
+    expect(collide((id) => (id === 'n13' ? 'x' : 'fresh'))).toThrow('id collision on node id "x"');
+    // Generated twice.
+    expect(collide(() => 'same')).toThrow('id collision on node id "same"');
+  });
+
+  it('throws on an interaction id generated twice, but not on one shared with a node id', () => {
+    const doc = sampleDocument();
+    const tap = (id: string) => ({
+      id,
+      trigger: { type: 'tap' as const },
+      action: {
+        type: 'transition' as const,
+        destinationId: 'n8',
+        animation: 'none' as const,
+        easing: 'linear' as const,
+        duration: 0,
+      },
+    });
+    add(doc, createNode('rectangle', { id: 'r1', interactions: [tap('r1'), tap('it2')] }));
+    add(doc, createNode('symbolMaster', { id: 'm2', states: STATE, children: ['r1'] }));
+
+    // Node and interaction ids are separate namespaces.
+    const { nodes } = materializeInstance(doc, 'm2', 'x', prefixed('x'));
+    expect(nodes['x_r1']?.interactions?.map((it) => it.id)).toEqual(['x_r1', 'x_it2']);
+    expect(() => materializeInstance(doc, 'm2', 'x', (id) => (id === 'r1' ? 'copy' : 'same'))).not.toThrow();
+    expect(() => materializeInstance(doc, 'm2', 'x', () => 'same')).toThrow('id collision on interaction id "same"');
+  });
+
   it('defaults to random ids', () => {
     const { children } = materializeInstance(sampleDocument(), 'n12', 'x');
     expect(children).toHaveLength(2);

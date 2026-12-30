@@ -660,6 +660,12 @@ const CASES: Case[] = [
     issues: [['/nodes/n15/overridden/ghost', 'dangling_ref']],
   },
   {
+    name: 'orphaned master reports only the orphan, not every copy in its instances',
+    mutate: (d) => (node(d, 'n11').children = node(d, 'n11').children.filter((id: string) => id !== 'n12')),
+    kind: 'reference',
+    issues: [['/nodes/n12', 'orphan']],
+  },
+  {
     name: 'sourceId outside any instance',
     mutate: (d) => (node(d, 'n13').sourceId = 'n14'),
     kind: 'reference',
@@ -1214,7 +1220,6 @@ describe('table-driven reference checks', () => {
       'source_not_in_master',
       'instance_structure_mismatch',
       'symbol_cycle',
-      'duplicate_flow_start',
       ...DOC_CHECKS.map((c) => c.code),
       ...PLACEMENT_CHECKS.map((c) => c.code),
     ];
