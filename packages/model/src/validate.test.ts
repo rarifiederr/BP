@@ -843,6 +843,61 @@ const CASES: Case[] = [
     kind: 'reference',
     issues: [['/nodes/n1/viewportHeight', 'viewport_height_out_of_range']],
   },
+  // --- reserved ids (#243) ---
+  {
+    name: 'node with the id "constructor"',
+    mutate: (d) => {
+      addNode(d, createNode('rectangle', { id: 'constructor' }));
+      d.pages[0].children.push('constructor');
+    },
+    kind: 'schema',
+    issues: [
+      ['/pages/0/children/3', 'reserved_id'],
+      ['/nodes/constructor', 'reserved_id'],
+    ],
+  },
+  {
+    name: 'page with the id "__proto__"',
+    mutate: (d) => (d.pages[0].id = '__proto__'),
+    kind: 'schema',
+    issues: [['/pages/0/id', 'reserved_id']],
+  },
+  {
+    name: 'interaction with the id "constructor"',
+    mutate: (d) => ((Object.values(d.nodes) as Raw[]).find((n) => n.interactions).interactions[0].id = 'constructor'),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/id', 'reserved_id']],
+  },
+  {
+    name: 'state and default state with the id "constructor"',
+    mutate: (d) => {
+      node(d, 'n12').states[0].id = 'constructor';
+      node(d, 'n12').defaultStateId = 'constructor';
+    },
+    kind: 'schema',
+    issues: [
+      ['/nodes/n12/states/0/id', 'reserved_id'],
+      ['/nodes/n12/defaultStateId', 'reserved_id'],
+    ],
+  },
+  {
+    name: 'flow with the id "constructor"',
+    mutate: (d) => (d.flows[0].id = 'constructor'),
+    kind: 'schema',
+    issues: [['/flows/0/id', 'reserved_id']],
+  },
+  {
+    name: 'document with the id "prototype"',
+    mutate: (d) => (d.id = 'prototype'),
+    kind: 'schema',
+    issues: [['/id', 'reserved_id']],
+  },
+  {
+    name: 'overridden key "constructor"',
+    mutate: (d) => (node(d, 'n15').overridden.constructor = { visible: true }),
+    kind: 'schema',
+    issues: [['/nodes/n15/overridden/constructor', 'reserved_id']],
+  },
 ];
 
 function mutated(mutate: (doc: Raw) => void): string {
