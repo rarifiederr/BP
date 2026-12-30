@@ -95,6 +95,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   "document with the id "prototype"": [
     "/id: the id "prototype" is reserved",
   ],
+  "drag trigger with utterance": [
+    "/nodes/n2/interactions/0/trigger/utterance: unknown key "utterance"",
+  ],
   "duplicate flow id": [
     "/flows/1/id: flow id "f1" is used more than once",
   ],
@@ -127,6 +130,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   ],
   "home artboard is a rectangle": [
     "/homeArtboardId: expected a reference to artboard, but "n2" is a rectangle",
+  ],
+  "hover trigger with key": [
+    "/nodes/n2/interactions/0/trigger/key: unknown key "key"",
   ],
   "image paint on a font resource": [
     "/nodes/n2/fills/1/resourceId: expected an image resource, but "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" is a font",
@@ -161,6 +167,12 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   ],
   "invalid node id key": [
     "/nodes/bad id: invalid key: expected an id matching [A-Za-z0-9_-]{1,64}, got "bad id"",
+  ],
+  "keypress trigger with delay": [
+    "/nodes/n2/interactions/0/trigger/delay: unknown key "delay"",
+  ],
+  "keypress trigger without key": [
+    "/nodes/n2/interactions/0/trigger/key: missing required field (expected string)",
   ],
   "layout grid with 0 columns": [
     "/nodes/n1/grid/layout/columns: expected a number from 1 to 100, got 0",
@@ -303,11 +315,23 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   "state override target outside the master": [
     "/nodes/n12/states/1/overrides/n24: override target "n24" is not inside the master",
   ],
+  "tap trigger with delay": [
+    "/nodes/n2/interactions/0/trigger/delay: unknown key "delay"",
+  ],
   "text without runs": [
     "/nodes/n5/runs: run lengths sum to 0, but the text has 11 UTF-16 code units",
   ],
+  "time trigger with utterance": [
+    "/nodes/n2/interactions/0/trigger/utterance: unknown key "utterance"",
+  ],
+  "time trigger without delay": [
+    "/nodes/n2/interactions/0/trigger/delay: missing required field (expected number)",
+  ],
   "transition to a non-artboard": [
     "/nodes/n2/interactions/0/action/destinationId: expected a reference to artboard, but "n7" is a line",
+  ],
+  "trigger without type": [
+    "/nodes/n2/interactions/0/trigger/type: Invalid discriminator value. Expected 'tap' | 'drag' | 'hover' | 'time' | 'keypress' | 'voice'",
   ],
   "two flows start at the same artboard": [
     "/flows/1/startArtboardId: artboard "n1" already starts another flow",
@@ -336,6 +360,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   "unknown top-level key": [
     "/extra: unknown key "extra"",
   ],
+  "unknown trigger type": [
+    "/nodes/n2/interactions/0/trigger/type: Invalid discriminator value. Expected 'tap' | 'drag' | 'hover' | 'time' | 'keypress' | 'voice'",
+  ],
   "unsorted gradient stops": [
     "/nodes/n2/fills/0/stops/1: gradient stops must be sorted by offset",
   ],
@@ -359,6 +386,12 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   ],
   "viewportHeight greater than the height": [
     "/nodes/n1/viewportHeight: viewportHeight 900 must be less than the artboard height 812 (omit it when the artboard doesn't scroll)",
+  ],
+  "voice trigger with key": [
+    "/nodes/n2/interactions/0/trigger/key: unknown key "key"",
+  ],
+  "voice trigger without utterance": [
+    "/nodes/n2/interactions/0/trigger/utterance: missing required field (expected string)",
   ],
   "wrong node type": [
     "/nodes/n4/type: Invalid discriminator value. Expected 'artboard' | 'group' | 'rectangle' | 'ellipse' | 'polygon' | 'line' | 'path' | 'text' | 'image' | 'booleanGroup' | 'repeatGrid' | 'symbolMaster' | 'symbolInstance' | 'scrollGroup' | 'video' | 'lottie'",
