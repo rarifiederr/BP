@@ -186,6 +186,72 @@ const CASES: Case[] = [
     kind: 'schema',
     issues: [['/nodes/n2/pluginData/a~1b~0c/k', 'invalid_type']],
   },
+  {
+    name: 'time trigger without delay',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'time' }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/delay', 'invalid_type']],
+  },
+  {
+    name: 'keypress trigger without key',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'keypress' }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/key', 'invalid_type']],
+  },
+  {
+    name: 'voice trigger without utterance',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'voice' }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/utterance', 'invalid_type']],
+  },
+  {
+    name: 'tap trigger with delay',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'tap', delay: 1 }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/delay', 'unrecognized_keys']],
+  },
+  {
+    name: 'drag trigger with utterance',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'drag', utterance: 'go' }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/utterance', 'unrecognized_keys']],
+  },
+  {
+    name: 'hover trigger with key',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'hover', key: 'a' }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/key', 'unrecognized_keys']],
+  },
+  {
+    name: 'time trigger with utterance',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'time', delay: 1, utterance: 'go' }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/utterance', 'unrecognized_keys']],
+  },
+  {
+    name: 'keypress trigger with delay',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'keypress', key: 'a', delay: 1 }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/delay', 'unrecognized_keys']],
+  },
+  {
+    name: 'voice trigger with key',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'voice', utterance: 'go', key: 'a' }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/key', 'unrecognized_keys']],
+  },
+  {
+    name: 'unknown trigger type',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = { type: 'swipe' }),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/type', 'invalid_union']],
+  },
+  {
+    name: 'trigger without type',
+    mutate: (d) => (node(d, 'n2').interactions[0].trigger = {}),
+    kind: 'schema',
+    issues: [['/nodes/n2/interactions/0/trigger/type', 'invalid_union']],
+  },
   // --- references ---
   {
     name: 'node key differs from id',
@@ -909,6 +975,18 @@ function mutated(mutate: (doc: Raw) => void): string {
 describe('rejection of malformed documents', () => {
   it('the unmodified sample is valid', () => {
     expect(validateDocument(sampleDocument())).toStrictEqual({ ok: true, doc: sampleDocument() });
+  });
+
+  it.each([
+    { type: 'tap' },
+    { type: 'drag' },
+    { type: 'hover' },
+    { type: 'time', delay: 0 },
+    { type: 'keypress', key: '' },
+    { type: 'voice', utterance: '' },
+  ])('accepts a $type trigger with exactly its own parameter', (trigger) => {
+    const json = mutated((d) => (node(d, 'n2').interactions[0].trigger = trigger));
+    expect(deserialize(json)).toMatchObject({ ok: true });
   });
 
   it.each(CASES)('$name', ({ mutate, kind, issues }) => {

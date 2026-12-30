@@ -499,28 +499,65 @@
           "$ref": "#/$defs/Id"
         },
         "trigger": {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": ["tap", "drag", "hover", "time", "keypress", "voice"]
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": ["tap", "drag", "hover"]
+                }
+              },
+              "required": ["type"],
+              "additionalProperties": false
             },
-            "delay": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 3600
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "time"
+                },
+                "delay": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 3600
+                }
+              },
+              "required": ["type", "delay"],
+              "additionalProperties": false
             },
-            "key": {
-              "type": "string",
-              "maxLength": 64
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "keypress"
+                },
+                "key": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "required": ["type", "key"],
+              "additionalProperties": false
             },
-            "utterance": {
-              "type": "string",
-              "maxLength": 1024
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "voice"
+                },
+                "utterance": {
+                  "type": "string",
+                  "maxLength": 1024
+                }
+              },
+              "required": ["type", "utterance"],
+              "additionalProperties": false
             }
-          },
-          "required": ["type"],
-          "additionalProperties": false
+          ]
         },
         "action": {
           "oneOf": [

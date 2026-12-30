@@ -139,12 +139,11 @@ interface Layout {
 }
 interface Interaction {
   id: string;
-  trigger: {
-    type: 'tap' | 'drag' | 'hover' | 'time' | 'keypress' | 'voice';
-    delay?: number;
-    key?: string;
-    utterance?: string;
-  };
+  trigger:
+    | { type: 'tap' | 'drag' | 'hover' }
+    | { type: 'time'; delay: number } // seconds
+    | { type: 'keypress'; key: string }
+    | { type: 'voice'; utterance: string };
   action:
     | {
         type: 'transition' | 'autoAnimate' | 'overlay';
@@ -157,6 +156,8 @@ interface Interaction {
     | { type: 'scrollTo'; destinationId: NodeId };
 }
 ```
+
+**Triggers (#87).** `trigger` is a discriminated union on `type`: `time` has `delay`, `keypress` has `key` and `voice` has `utterance`, each required, and `tap`, `drag` and `hover` have no parameter. A missing parameter, or one that belongs to another type, is a schema issue. A trigger is therefore never left to a default that a consumer would have to invent, and a parameter that would be ignored is never stored. This narrows v1 without a migration, which §5 allows before the first public release.
 
 | `type`            | Extends                 | Own props                                                                                                                                                                                                                                       | Slice |
 | ----------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
