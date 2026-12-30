@@ -85,18 +85,19 @@ export const EASINGS = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'snap', 'bou
 export const InteractionSchema = z
   .strictObject({
     id: IdSchema,
-    trigger: z.strictObject({
-      type: z.enum(['tap', 'drag', 'hover', 'time', 'keypress', 'voice']),
-      delay: SecondsSchema.optional(),
-      key: z
-        .string()
-        .max(...atMost('maxTriggerKeyLength'))
-        .optional(),
-      utterance: z
-        .string()
-        .max(...atMost('maxUtteranceLength'))
-        .optional(),
-    }),
+    /** Each type has exactly its own parameter, which is required; `tap`, `drag` and `hover` have none. */
+    trigger: z.discriminatedUnion('type', [
+      z.strictObject({ type: z.enum(['tap', 'drag', 'hover']) }),
+      z.strictObject({ type: z.literal('time'), delay: SecondsSchema }),
+      z.strictObject({
+        type: z.literal('keypress'),
+        key: z.string().max(...atMost('maxTriggerKeyLength')),
+      }),
+      z.strictObject({
+        type: z.literal('voice'),
+        utterance: z.string().max(...atMost('maxUtteranceLength')),
+      }),
+    ]),
     action: z.discriminatedUnion('type', [
       z.strictObject({
         type: z.enum(['transition', 'autoAnimate', 'overlay']),
