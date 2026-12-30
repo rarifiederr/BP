@@ -33,7 +33,8 @@ if (missing.length || stale.length) {
 
 export default defineConfig({
   test: {
-    projects: ['packages/*', 'apps/*'],
+    // `tooling` holds tests of the repo's own tooling config (lint rules).
+    projects: ['packages/*', 'apps/*', { test: { name: 'tooling', include: ['tooling/**/*.test.ts'] } }],
     coverage: {
       provider: 'v8',
       include: ['packages/*/src/**/*.{ts,tsx}', 'apps/*/src/**/*.{ts,tsx}'],
