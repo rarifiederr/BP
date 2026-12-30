@@ -208,11 +208,24 @@ function strokeHit(inside: () => boolean, align: string, w: number, d: number, t
 interface LeafInfo {
   readonly flatten: number;
   readonly outline: Outline | null;
+  /**
+   * The closed contours only: they decide which side of an `inside`/`outside` band a point is on (the region
+   * the renderer clips with). `outline` itself when every contour is closed; `null` when none is.
+   */
+  readonly sideOutline: Outline | null;
   readonly box: Box | null;
   /** Stroke reach plus the flattening error. */
   readonly reach: number;
 }
 const leafInfos = new WeakMap<Node, LeafInfo>();
+
+function closedContours(outline: Outline): Outline | null {
+  const contours = outline.contours.filter((c) => c.closed);
+  if (contours.length === 0) {
+    return null;
+  }
+  return contours.length === outline.contours.length ? outline : { contours };
+}
 
 function leafInfo(ctx: Ctx, node: Node, s: number): LeafInfo {
   const flatten = 0.25 / (ctx.zoom * s);
@@ -224,6 +237,7 @@ function leafInfo(ctx: Ctx, node: Node, s: number): LeafInfo {
   const info: LeafInfo = {
     flatten,
     outline,
+    sideOutline: outline === null ? null : closedContours(outline),
     box: outline === null ? null : outlineBox(outline),
     reach: outline === null ? 0 : strokeExtent(node, outline) + flatten,
   };
@@ -233,7 +247,7 @@ function leafInfo(ctx: Ctx, node: Node, s: number): LeafInfo {
 
 function hitLeaf(ctx: Ctx, node: Node, at: Local): Part | null {
   const { p, s } = at;
-  const { outline, box, reach: baseReach } = leafInfo(ctx, node, s);
+  const { outline, sideOutline, box, reach: baseReach } = leafInfo(ctx, node, s);
   if (outline === null || box === null) {
     return null;
   }
@@ -245,8 +259,10 @@ function hitLeaf(ctx: Ctx, node: Node, at: Local): Part | null {
     return null;
   }
   const rule = node.type === 'path' ? node.fillRule : 'nonzero';
-  let cached: boolean | undefined;
-  const inside = (): boolean => (cached ??= pointInOutline(outline, p.x, p.y, rule));
+  let side: boolean | undefined;
+  const insideSide = (): boolean => (side ??= sideOutline !== null && pointInOutline(sideOutline, p.x, p.y, rule));
+  // Fill containment uses every contour, open ones implicitly closed; the same answer when all are closed.
+  const insideFill = (): boolean => (sideOutline === outline ? insideSide() : pointInOutline(outline, p.x, p.y, rule));
   const strokes = 'strokes' in node ? node.strokes.filter((st) => st.visible && st.width > 0) : [];
   // One pass serves the fill and every stroke with the first stroke's cap; a different cap needs its own.
   const baseCap = strokes[0]?.cap ?? 'round';
@@ -254,11 +270,11 @@ function hitLeaf(ctx: Ctx, node: Node, at: Local): Part | null {
   for (const stroke of strokes) {
     const d = stroke.cap === baseCap ? base : outlineDistances(outline, p.x, p.y, stroke.cap, tol);
     const w = stroke.width;
-    if (d.open <= w / 2 + tol || strokeHit(inside, stroke.align, w, d.closed, tol)) {
+    if (d.open <= w / 2 + tol || strokeHit(insideSide, stroke.align, w, d.closed, tol)) {
       return 'stroke';
     }
   }
-  return isFilled(node) && (inside() || base.fill <= tol) ? 'fill' : null;
+  return isFilled(node) && (insideFill() || base.fill <= tol) ? 'fill' : null;
 }
 
 function hitBooleanGroup(ctx: Ctx, node: BooleanGroupNode, at: Local): Part | null {

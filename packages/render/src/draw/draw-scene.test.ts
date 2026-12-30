@@ -331,6 +331,36 @@ describe('masks', () => {
     expect(clip).toEqual({ op: 'clipRect', r: { x: 0, y: 0, width: 40, height: 30 } });
   });
 
+  /** A group masked by `mask`, with a filled rectangle as the masked child. */
+  function maskedBy<T extends 'line' | 'text' | 'image' | 'video' | 'lottie' | 'path'>(type: T, props: object) {
+    const t = makeDoc();
+    t.add('group', 'g', { maskId: 'm' });
+    t.add(type, 'm', { strokes: [stroke(20, 'outside')], ...props } as never, 'g');
+    t.add('rectangle', 'r', { width: 100, height: 100, fills: fill(), strokes: [] }, 'g');
+    return t;
+  }
+
+  /** The clip is the last one before the masked child's draw, inside the group's save. */
+  const rectClips = (b: RecordingBackend) => b.calls.flatMap((c) => (c.op === 'clipRect' ? [c.r] : []));
+
+  it.each([
+    ['line', { x1: 0, y1: 0, x2: 50, y2: 50 }],
+    ['path', { d: '' }],
+  ] as const)('clips to empty for a %s mask, which has no fill area', (type, props) => {
+    const b = run(maskedBy(type, props));
+    expect(rectClips(b)).toEqual([{ x: 0, y: 0, width: 0, height: 0 }]);
+    expect(b.calls.findIndex((c) => c.op === 'clipRect')).toBeLessThan(b.calls.findIndex((c) => c.op === 'drawShape'));
+  });
+
+  it.each([
+    ['image', { width: 40, height: 30, resourceId: 'res' }],
+    ['video', { width: 40, height: 30, resourceId: 'res' }],
+    ['lottie', { width: 40, height: 30, resourceId: 'res' }],
+    ['text', { frame: { type: 'area', width: 40, height: 30 } }],
+  ] as const)('clips to the geometric box of a %s mask, without stroke reach', (type, props) => {
+    expect(rectClips(run(maskedBy(type, props)))).toEqual([{ x: 0, y: 0, width: 40, height: 30 }]);
+  });
+
   it('draws nothing when the mask has a singular transform', () => {
     const t = masked('ellipse');
     (t.doc.nodes.m as { transform: number[] }).transform = [0, 0, 0, 0, 0, 0];
