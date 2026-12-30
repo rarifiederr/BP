@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [],
+  "categories": { "correctness": "off" },
+  "ignorePatterns": [
+    "**/dist",
+    "coverage",
+    "**/src-tauri/target",
+    "**/src-tauri/gen",
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.bench.ts",
+    "**/src/testing/**",
+    "e2e/**"
+  ],
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["fast-check", "fast-check/**", "**/testing", "**/testing/**"],
+            "message": "fast-check and testing helpers are for tests only; production code must not import them (#87)."
+          }
+        ]
+      }
+    ]
+  }
+}
