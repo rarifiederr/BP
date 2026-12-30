@@ -1,4 +1,4 @@
-import { createNode, deserialize, sequentialIds, serialize, type BpDocument } from '@bp/model';
+import { createNode, sequentialIds, type BpDocument } from '@bp/model';
 import { sampleDocument } from '@bp/model/testing';
 import { applyPatches } from 'immer';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,20 +11,21 @@ vi.mock('immer', async (importOriginal) => {
   return { ...immer, applyPatches: vi.fn<typeof immer.applyPatches>(immer.applyPatches) };
 });
 
-/** A loadable document with a rectangle whose id Immer refuses as an intermediate patch path segment (#243). */
+/**
+ * An unvalidated document (loading refuses it) with a rectangle whose id Immer refuses as an intermediate patch path
+ * segment (#243).
+ */
 function reservedIdDocument(): BpDocument {
   const doc = sampleDocument();
   doc.nodes['constructor'] = createNode('rectangle', { id: 'constructor' });
   doc.pages[0]!.children.push('constructor');
-  const loaded = deserialize(serialize(doc));
-  if (!loaded.ok) {
-    throw new Error('the repro document must load');
-  }
-  return loaded.doc;
+  return doc;
 }
 
 function make(document = reservedIdDocument()) {
-  return createEditor({ document, registry: testRegistry(), ids: sequentialIds('x'), validate: 'every' });
+  // Validation would refuse every edit of the reserved-id document.
+  const validate = Object.hasOwn(document.nodes, 'constructor') ? 'off' : 'every';
+  return createEditor({ document, registry: testRegistry(), ids: sequentialIds('x'), validate });
 }
 
 const rename = (editor: Editor, id: string, name: string) =>

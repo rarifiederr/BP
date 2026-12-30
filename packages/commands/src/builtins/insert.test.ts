@@ -385,8 +385,8 @@ describe('node.insert: reserved ids, existing targets and empty stacks (review r
     expect(rejected(doc, { parentId: 'n1', node: group('g', ['__proto__']), descendants: [proto] })).toBe(
       'invalid_args',
     );
-    // A listed child that no given node has is not in the subtree at all (§3 step 2).
-    expect(rejected(doc, { parentId: 'n1', node: group('g', ['__proto__']) })).toBe('dangling_ref');
+    // Listed with no node given: the reference itself is a reserved id (#243), so the arguments are refused.
+    expect(rejected(doc, { parentId: 'n1', node: group('g', ['__proto__']) })).toBe('invalid_args');
     // The same through untrusted JSON, where "__proto__" is an own key of the parsed object.
     const parsed = JSON.parse(JSON.stringify({ parentId: 'n1', node: proto })) as unknown;
     expect(rejected(doc, parsed)).toBe('invalid_args');

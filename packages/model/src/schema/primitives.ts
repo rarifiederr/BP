@@ -7,10 +7,19 @@ export type SchemaVersion = typeof SCHEMA_VERSION;
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * Ids no document may use (#243): Immer refuses them as patch path segments, so an edit inside such a node couldn't be
+ * undone. Matched whole and case-sensitively.
+ */
+export const RESERVED_IDS = Object.freeze(['__proto__', 'constructor', 'prototype'] as const);
+/** Matches any string that is not one of {@link RESERVED_IDS}. */
+export const RESERVED_ID_PATTERN = /^(?!(?:__proto__|constructor|prototype)$)/;
+
 /** Opaque id shared by nodes, pages, interactions and documents. Nothing parses ids. */
 export const IdSchema = z
   .string()
   .regex(ID_PATTERN, { error: (iss) => `expected an id matching [A-Za-z0-9_-]{1,64}, got ${describe(iss.input)}` })
+  .regex(RESERVED_ID_PATTERN, { error: (iss) => `the id ${describe(iss.input)} is reserved` })
   .meta({ id: 'Id' });
 export type Id = z.infer<typeof IdSchema>;
 export const NodeIdSchema = IdSchema;
