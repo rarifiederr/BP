@@ -103,6 +103,38 @@ export function inRange(value: number, range: NumberRange): boolean {
   return (range.exclusiveMin === true ? value > range.min : value >= range.min) && value <= range.max;
 }
 
+/** The smallest float64 above `x` (finite). */
+function nextUp(x: number): number {
+  if (x === 0) {
+    return Number.MIN_VALUE;
+  }
+  const float = new Float64Array([x]);
+  const bits = new BigInt64Array(float.buffer);
+  bits[0] = (bits[0] as bigint) + (x > 0 ? 1n : -1n);
+  return float[0] as number;
+}
+
+/**
+ * The value in `range` closest to `value`, for commands that compute numbers (ADR 0002 "Numeric bounds").
+ * The result always passes {@link inRange}:
+ * - ±Infinity gives the bound on that side.
+ * - NaN has no nearest value, so it is treated as 0 (then clamped like any other number).
+ * - With `exclusiveMin`, a value at or below `min` gives the smallest value above it: the next float64, or with `int`
+ *   the next integer. For a `min` of 0 that float is `Number.MIN_VALUE`, which is valid but invisible, so a command
+ *   that wants a usable minimum (font size, say) applies its own first.
+ * - With `int`, a fraction is rounded to the nearest integer (`Math.round`) inside the range.
+ */
+export function clampTo(range: NumberRange, value: number): number {
+  const int = range.int === true;
+  let min = int ? Math.ceil(range.min) : range.min;
+  if (range.exclusiveMin === true) {
+    min = int ? Math.floor(range.min) + 1 : nextUp(range.min);
+  }
+  const max = int ? Math.floor(range.max) : range.max;
+  const n = Number.isNaN(value) ? 0 : value;
+  return Math.min(max, Math.max(min, int ? Math.round(n) : n));
+}
+
 const C = NUMBER_LIMITS.maxCoordinate;
 /** The named ranges of `primitives.ts`, shared by the schema and the limit walker (`check-limits.ts`). */
 export const NUMBER_RANGES = Object.freeze({
