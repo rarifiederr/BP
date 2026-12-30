@@ -92,8 +92,10 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
 
-      # Builds the frontend first (beforeBuildCommand). `--locked` goes to cargo.
+      # Builds the frontend first (beforeBuildCommand). `--locked` goes to cargo. Bash on every
+      # platform: PowerShell, the Windows default, can drop the bare `--` on the way to pnpm.
       - name: Build the desktop app
+        shell: bash
         run: pnpm --filter @bp/desktop tauri build --ci ${{ matrix.tauri-args }} -- --locked
 
       - name: Upload installers

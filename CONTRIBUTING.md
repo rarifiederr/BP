@@ -71,13 +71,13 @@ Don't guess. Label the issue or PR `needs-human`, explain the question in a comm
 
 ## Desktop builds
 
-**Download a build.** The **Desktop build** workflow builds Blank Page for macOS (universal), Windows and Linux. In the repository's **Actions** tab, open **Desktop build**, pick a successful run on `main` and download the artifact for your platform (you need to be signed in to GitHub). It runs daily and on some pushes (merges made by auto-merge don't start it), so check the run's commit. Artifacts are kept for 14 days.
+**Download a build.** The **Desktop build** workflow builds Blank Page for macOS (universal), Windows and Linux. In the repository's **Actions** tab, open **Desktop build**, pick a successful run on `main` and download the artifact for your platform (you need to be signed in to GitHub), then unzip it. It runs daily and on some pushes (merges made by auto-merge don't start it), so check the run's commit. Artifacts are kept for 14 days.
 
-**The builds are unsigned**, so your system will warn you. Only run one you got from this repository.
+**The builds are unsigned**, so macOS and Windows will warn you. Only run one you got from this repository.
 
 - **macOS:** Gatekeeper blocks the app, and may say it is damaged. After copying it to Applications, run `xattr -dr com.apple.quarantine "/Applications/Blank Page.app"`.
 - **Windows:** SmartScreen warns about an unknown publisher. Choose **More info**, then **Run anyway**.
-- **Linux:** make the AppImage executable (`chmod +x`) before you run it.
+- **Linux:** install the `.deb`, `.rpm` or pacman package with your package manager (for pacman, run `makepkg -si` in the `pacman` folder), or make the AppImage executable (`chmod +x`) and run it.
 
 **Build it yourself.** You need Node (the version in `.node-version`), pnpm, a stable Rust toolchain and your platform's libraries, listed in [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/). Then run `pnpm install` and `pnpm --filter @bp/desktop tauri build`. The installers are written under `apps/desktop/src-tauri/target/release/bundle/`.
 
