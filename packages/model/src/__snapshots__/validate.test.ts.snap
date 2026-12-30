@@ -92,6 +92,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   "direct symbol cycle": [
     "/nodes/n12: master "n12" contains an instance of itself, directly or through other masters",
   ],
+  "document with the id "prototype"": [
+    "/id: the id "prototype" is reserved",
+  ],
   "duplicate flow id": [
     "/flows/1/id: flow id "f1" is used more than once",
   ],
@@ -109,6 +112,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   ],
   "flow starts at a group": [
     "/flows/1/startArtboardId: expected a reference to artboard, but "n3" is a group",
+  ],
+  "flow with the id "constructor"": [
+    "/flows/0/id: the id "constructor" is reserved",
   ],
   "gaps longer than children − 1": [
     "/nodes/n3/layout/stack/gaps: gaps has 5 entries, but 2 children need 1",
@@ -149,6 +155,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   ],
   "instance with an extra copy": [
     "/nodes/n15/children: "n15" has 3 copies, but its source "n12" has 2 children",
+  ],
+  "interaction with the id "constructor"": [
+    "/nodes/n2/interactions/0/id: the id "constructor" is reserved",
   ],
   "invalid node id key": [
     "/nodes/bad id: invalid key: expected an id matching [A-Za-z0-9_-]{1,64}, got "bad id"",
@@ -207,6 +216,10 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   "node key differs from id": [
     "/nodes/n7/id: node id "n77" does not match its key "n7"",
   ],
+  "node with the id "constructor"": [
+    "/pages/0/children/3: the id "constructor" is reserved",
+    "/nodes/constructor: the id "constructor" is reserved",
+  ],
   "non-integer polygon sides": [
     "/nodes/n9/sides: Invalid input: expected int, received number",
   ],
@@ -219,6 +232,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   "orphan subtree reports only its root": [
     "/nodes/og: node "og" is not listed by any page or container",
   ],
+  "overridden key "constructor"": [
+    "/nodes/n15/overridden/constructor: the id "constructor" is reserved",
+  ],
   "overridden prop the target lacks": [
     "/nodes/n15/overridden/n16/text: "text" does not apply to rectangle "n16"",
   ],
@@ -227,6 +243,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   ],
   "overridden value false": [
     "/nodes/n15/overridden/n17/text: Invalid input: expected true",
+  ],
+  "page with the id "__proto__"": [
+    "/pages/0/id: the id "__proto__" is reserved",
   ],
   "passThrough on a booleanGroup": [
     "/nodes/n23/blendMode: Invalid option: expected one of "normal"|"darken"|"multiply"|"colorBurn"|"lighten"|"screen"|"colorDodge"|"overlay"|"softLight"|"hardLight"|"difference"|"exclusion"|"hue"|"saturation"|"color"|"luminosity"",
@@ -273,6 +292,10 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   ],
   "square grid smaller than 1": [
     "/gridDefaults/square/size: expected a number from 1 to 10000000, got 0.5",
+  ],
+  "state and default state with the id "constructor"": [
+    "/nodes/n12/states/0/id: the id "constructor" is reserved",
+    "/nodes/n12/defaultStateId: the id "constructor" is reserved",
   ],
   "state override prop the target lacks": [
     "/nodes/n12/states/1/overrides/n14/fills: "fills" does not apply to text "n14"",

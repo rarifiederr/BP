@@ -1,6 +1,6 @@
 import { CommandRegistry, coreCommands, createEditor, type Editor } from '@bp/commands';
 import { BpFormatError, DEFAULT_LIMITS, readBp, sha256Hex, writeBp } from '@bp/io';
-import { createDocument, createNode, SCHEMA_VERSION, type BpDocument, type ResourceId } from '@bp/model';
+import { createDocument, createNode, nullRecord, SCHEMA_VERSION, type BpDocument, type ResourceId } from '@bp/model';
 import { MAX_FILE_BYTES, PlatformFsError, type FileHandle, type PlatformFs, type SaveFileOptions } from '@bp/platform';
 import { describe, expect, it, vi } from 'vitest';
 import { createDocumentSession, type DocumentSession, type SessionPrompts, type SessionResult } from './session';
@@ -77,7 +77,7 @@ const file = (name: string): FileHandle => Object.freeze({ name });
 function boardDocument(name = 'Board'): BpDocument {
   const document = createDocument();
   const board = { ...createNode('artboard'), id: 'a', name };
-  document.nodes = { a: board };
+  document.nodes = nullRecord({ a: board }); // as a created or loaded document, so the editor keeps it as is
   document.pages[0]?.children.push('a');
   return document;
 }

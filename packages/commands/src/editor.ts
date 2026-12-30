@@ -1,4 +1,11 @@
-import { type BpDocument, type IdGenerator, type NodeId, randomIds, validateDocument } from '@bp/model';
+import {
+  type BpDocument,
+  type IdGenerator,
+  type NodeId,
+  randomIds,
+  validateDocument,
+  withNullPrototypes,
+} from '@bp/model';
 import { applyPatches, enablePatches, freeze, type Patch, produceWithPatches } from 'immer';
 import { type Command, CommandError, type CommandArgsMap, CommandValidationError } from './command';
 import { compactPatches, History, type HistoryEntry } from './history';
@@ -68,7 +75,10 @@ export interface Editor {
   cancelGesture(): void;
   /** Selection-only change; never a history entry. */
   setSelection(next: SelectionInput): void;
-  /** Replaces the document (File > Open / New): clears history and selection, marks clean. Freezes `document` in place. */
+  /**
+   * Replaces the document (File > Open / New): clears history and selection, marks clean. Freezes `document` in place;
+   * if its `nodes` or `resources` have a prototype, the editor holds a copy without one.
+   */
   reset(document: BpDocument): void;
   /** The state to write to a file; pass it to `markSaved` once written. Changes nothing and notifies nobody. */
   savePoint(): SavePoint;
@@ -154,7 +164,7 @@ export function createEditor(opts: EditorOptions): Editor {
   }
 
   function load(next: BpDocument): void {
-    doc = freeze(next, true);
+    doc = freeze(withNullPrototypes(next), true);
     selection = emptySelection(doc);
     history.clear();
     savedId = 0;
