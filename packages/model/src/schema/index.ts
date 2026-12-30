@@ -1,5 +1,6 @@
 export {
   DOCUMENT_LIMITS,
+  clampTo,
   inRange,
   NUMBER_LIMITS,
   NUMBER_RANGES,
