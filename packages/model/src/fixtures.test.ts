@@ -4,7 +4,8 @@ import { withNullPrototypes } from './safe-keys';
 import { migrate } from './migrate';
 import { MIGRATIONS } from './migrations';
 import { SCHEMA_VERSION } from './schema';
-import { deserialize } from './serialize';
+import { deserialize, serialize } from './serialize';
+import { sampleDocument } from './testing/sample';
 
 // Version fixtures (ADR 0002 §5): fixtures/v<N>/*.json are never edited once v<N+1> exists.
 const FIXTURES = import.meta.glob<string>('../fixtures/v*/*.json', { eager: true, query: '?raw', import: 'default' });
@@ -56,4 +57,14 @@ describe('version fixtures', () => {
       expect(result).toStrictEqual({ ok: true, doc: JSON.parse(expected), from: version });
     },
   );
+
+  // The current version's copy of this fixture pins sampleDocument(). A SCHEMA_VERSION bump fails here
+  // until fixtures/v<N+1>/ has a copy in the new shape; older copies stay frozen (ADR 0002 §5).
+  const SAMPLE_FIXTURE = 'document-level-2b';
+
+  it(`sampleDocument() matches v${SCHEMA_VERSION}/${SAMPLE_FIXTURE}.json`, () => {
+    const fixture = entries.find((e) => e.version === SCHEMA_VERSION && e.name === SAMPLE_FIXTURE);
+    expect(fixture, `fixtures/v${SCHEMA_VERSION}/${SAMPLE_FIXTURE}.json`).toBeDefined();
+    expect(JSON.parse(serialize(sampleDocument()))).toStrictEqual(JSON.parse(fixture!.json));
+  });
 });
