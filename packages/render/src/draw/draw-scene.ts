@@ -24,7 +24,7 @@ export const maxFrameNodeVisits = 2_000_000;
 export const maxFramePlaceholders = 64;
 
 export interface DrawSceneOptions {
-  /** Overrides {@link maxFrameNodeVisits}. For tests. */
+  /** Overrides {@link maxFrameNodeVisits}. */
   readonly maxNodeVisits?: number;
 }
 

@@ -1,7 +1,7 @@
 /** Canvas chrome colors. A dark theme swaps these tokens, not the draw code. */
 export const PASTEBOARD_COLOR = '#e5e5e5ff';
 /** Outline and diagonals over content a frame skipped for being too large to draw (#281). A value to retune. */
-export const SKIPPED_CONTENT_COLOR = '#8a8a8aff';
+export const SKIPPED_CONTENT_COLOR = '#767676ff';
 
 // ---- Selection chrome (ADR 0008, UI/UX spec for #7 slice 3c). Values by observation, not measured: retune here. ----
 
