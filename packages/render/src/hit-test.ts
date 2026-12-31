@@ -357,9 +357,13 @@ function hitRepeatGrid(ctx: Ctx, node: Node & { type: 'repeatGrid' }, at: Local)
     return null;
   }
   const { pitchX, pitchY } = layout;
-  // The cell under the point and both neighbors: tolerance can reach into a cell next door.
+  // The cell under the point and both neighbors: tolerance can reach into a cell next door. With a pitch of 0 or less
+  // only the last cell is drawn (see `cellRange` in draw/draw-scene.ts), so only that one can be hit.
   const axis = (v: number, origin: number, pitch: number, count: number): number[] => {
-    const k = pitch > 0 ? Math.floor((v - origin) / pitch) : 0;
+    if (!(pitch > 0)) {
+      return [count - 1];
+    }
+    const k = Math.floor((v - origin) / pitch);
     return [k + 1, k, k - 1].filter((c) => c >= 0 && c < count);
   };
   const cols = axis(p.x, layout.x, pitchX, node.columns);

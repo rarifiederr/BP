@@ -503,9 +503,47 @@ describe('repeat grids', () => {
     expect(run(gridDoc({ width: 100, height: 100, transform: translateM(5000, 0) })).draws).toHaveLength(0);
   });
 
-  it('covers every cell when the pitch is zero', () => {
-    const t = gridDoc({ width: 10, height: 10, columns: 2, rows: 2 }, { width: 0, height: 0 });
-    expect(run(t).draws).toHaveLength(4);
+  const shiftsOf = (b: RecordingBackend) =>
+    b.calls.flatMap((c) => (c.op === 'concat' && (c.m[4] !== 0 || c.m[5] !== 0) ? [[c.m[4], c.m[5]]] : []));
+
+  it('draws only the topmost cell when the pitch is zero (#101)', () => {
+    // A zero-size template with no gaps: all 10,000 cells lie on one spot.
+    const t = gridDoc({ width: 10, height: 10, columns: 100, rows: 100 }, { width: 0, height: 0 });
+    expect(run(t).draws).toHaveLength(1);
+  });
+
+  it('draws one cell along an axis whose pitch is zero or negative (unvalidated gaps)', () => {
+    // Pitch x = 40 - 40 = 0 and 40 - 50 = -10; pitch y = 30 + 0 > 0, so both rows are drawn.
+    const zero = run(gridDoc({ width: 100, height: 100, columns: 3, rows: 2, colGap: -40 }, { width: 40, height: 30 }));
+    expect(zero.draws).toHaveLength(2);
+    const negative = run(
+      gridDoc({ width: 100, height: 100, columns: 3, rows: 2, colGap: -50 }, { width: 40, height: 30 }),
+    );
+    expect(negative.draws).toHaveLength(2);
+    // The last column (2 × -10) of each row, as hit testing reports it.
+    expect(shiftsOf(negative)).toEqual([
+      [-20, 0],
+      [-20, 30],
+    ]);
+  });
+
+  it('keeps nested zero-pitch grids bounded even without validation', () => {
+    // 100 × 100 inside 100 × 100 (validateDocument refuses this): one cell per grid, not 10^8.
+    const t = makeDoc();
+    t.add('rectangle', 'cell', { fills: fill(), strokes: [], width: 0, height: 0 });
+    t.doc.pages[0]?.children.splice(0);
+    t.add('repeatGrid', 'inner', { children: ['cell'], width: 10, height: 10, columns: 100, rows: 100 });
+    t.doc.pages[0]?.children.splice(0);
+    t.add('repeatGrid', 'outer', {
+      children: ['inner'],
+      width: 10,
+      height: 10,
+      columns: 100,
+      rows: 100,
+      colGap: -10,
+      rowGap: -10,
+    });
+    expect(run(t).draws).toHaveLength(1);
   });
 });
 
