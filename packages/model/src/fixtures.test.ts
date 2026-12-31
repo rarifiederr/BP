@@ -58,11 +58,13 @@ describe('version fixtures', () => {
     },
   );
 
-  // v1 only: once v2 exists the v1 fixture is frozen while sampleDocument() moves on, so this
-  // skips itself. Whoever bumps SCHEMA_VERSION can repoint it at a v2 copy of the fixture.
-  it.runIf(SCHEMA_VERSION === 1)('sampleDocument() matches v1/document-level-2b.json', () => {
-    const fixture = entries.find((e) => e.version === 1 && e.name === 'document-level-2b');
-    expect(fixture).toBeDefined();
+  // The current version's copy of this fixture pins sampleDocument(). A SCHEMA_VERSION bump fails here
+  // until fixtures/v<N+1>/ has a copy in the new shape; older copies stay frozen (ADR 0002 §5).
+  const SAMPLE_FIXTURE = 'document-level-2b';
+
+  it(`sampleDocument() matches v${SCHEMA_VERSION}/${SAMPLE_FIXTURE}.json`, () => {
+    const fixture = entries.find((e) => e.version === SCHEMA_VERSION && e.name === SAMPLE_FIXTURE);
+    expect(fixture, `fixtures/v${SCHEMA_VERSION}/${SAMPLE_FIXTURE}.json`).toBeDefined();
     expect(JSON.parse(serialize(sampleDocument()))).toStrictEqual(JSON.parse(fixture!.json));
   });
 });
