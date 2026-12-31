@@ -2,12 +2,21 @@
 
 exports[`rejection of malformed documents > keeps messages readable 1`] = `
 {
+  "100 × 100 repeat grid in the template of a 100 × 100 grid": [
+    "/nodes/gi: 100 columns × 100 rows inside grids of 10000 cells in all = 100000000 cells drawn, more than 10000",
+  ],
   "JSON Pointer escaping of "/" and "~" in keys": [
     "/nodes/n2/pluginData/a~1b~0c/k: Invalid input: expected string, received number",
   ],
   "a dangling flow start is not also a duplicate start": [
     "/flows/2/startArtboardId: node "ghost" does not exist",
     "/flows/3/startArtboardId: node "ghost" does not exist",
+  ],
+  "a grid reached through a component instance in a grid template": [
+    "/nodes/im_mg: 100 columns × 100 rows inside grids of 2 cells in all = 20000 cells drawn, more than 10000",
+  ],
+  "a nested grid too large by itself is only grid_too_large": [
+    "/nodes/gi: 1000 columns × 11 rows = 11000 cells, more than 10000",
   ],
   "artboard inside a group": [
     "/nodes/n3/children/2: artboard "n8" must be a page root, not inside "n3"",
@@ -323,6 +332,9 @@ exports[`rejection of malformed documents > keeps messages readable 1`] = `
   ],
   "text without runs": [
     "/nodes/n5/runs: run lengths sum to 0, but the text has 11 UTF-16 code units",
+  ],
+  "three nested grids over the cap only together (reported once, at the grid that passes it)": [
+    "/nodes/gj: 2 columns × 1 rows inside grids of 10000 cells in all = 20000 cells drawn, more than 10000",
   ],
   "time trigger with utterance": [
     "/nodes/n2/interactions/0/trigger/utterance: unknown key "utterance"",
