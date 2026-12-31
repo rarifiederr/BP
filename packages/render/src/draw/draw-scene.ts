@@ -1,5 +1,5 @@
 import type { BlendMode, BpDocument, Id, Matrix, Node, NodeId } from '@bp/model';
-import { boundsInSpace, getNode, repeatGridLayout } from '../geometry/bounds';
+import { boundsInSpace, geometryBox, getNode, repeatGridLayout } from '../geometry/bounds';
 import { invert, isRenderableMatrix, multiply, transformRect, translate, type Rect } from '../matrix';
 import { deviceMatrix, screenToDocument } from '../viewport';
 import type { DrawBackend, FrameInfo, LayerSpec, PaintSpec, ShapeSpec } from './backend';
@@ -192,15 +192,33 @@ function drawLeaf(ctx: Ctx, node: Node, parentWorld: Matrix, world: Matrix): voi
   backend.restore();
 }
 
-/** Clips to a mask node's geometry (its fill shape), or to its bounds when it has none. Runs under the mask's transform. */
+const EMPTY_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
+
+/**
+ * Clips to a mask node's fill area, ignoring strokes and fills, the same rule as hit testing (ADR 0004 §4).
+ * A leaf without a fill shape clips to empty, except `text` and media, which clip to their geometric box.
+ * A container mask clips to its bounds. Runs under the mask's transform.
+ */
 function clipToMask(ctx: Ctx, mask: Node): void {
   const g = leafGeometry(mask);
   if (g?.fill != null) {
     ctx.backend.clipShape(g.fill, 'intersect');
     return;
   }
-  const b = boundsInSpace(ctx.doc, mask, IDENTITY_M);
-  ctx.backend.clipRect(b ?? { x: 0, y: 0, width: 0, height: 0 });
+  if ('children' in mask) {
+    ctx.backend.clipRect(boundsInSpace(ctx.doc, mask, IDENTITY_M) ?? EMPTY_RECT);
+    return;
+  }
+  switch (mask.type) {
+    case 'text':
+    case 'image':
+    case 'video':
+    case 'lottie':
+      ctx.backend.clipRect(geometryBox(ctx.doc, mask.id) ?? EMPTY_RECT);
+      return;
+    default:
+      ctx.backend.clipRect(EMPTY_RECT);
+  }
 }
 
 function drawChildren(ctx: Ctx, ids: readonly NodeId[], world: Matrix, depth: number): void {
