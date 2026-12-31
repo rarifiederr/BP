@@ -191,9 +191,17 @@ describe('frame node-visit budget', () => {
     t.add('group', 'm', { transform: [0, 0, 0, 0, 0, 0] }, 'masked');
     t.add('group', 'clipped', { maskId: 'bigMask' }, 'cell');
     t.add('group', 'bigMask', {}, 'clipped');
+    // A text mask: its box is measured from its content, which no other cache keeps.
+    t.add('group', 'textMasked', { maskId: 'label' }, 'cell');
+    // (Scaled down, so that it doesn't grow the cell.)
+    const text = 'long line\n'.repeat(20_000);
+    t.add('text', 'label', { text, transform: [1e-5, 0, 0, 1e-5, 0, 0] }, 'textMasked');
     for (let i = 0; i < 20_000; i += 1) {
       t.add('rectangle', `z${i}`, rect(), 'bigMask');
       t.add('rectangle', `x${i}`, rect(), 'big');
+    }
+    // Splitting is cheap per child, so it takes more of them to show in the time.
+    for (let i = 0; i < 100_000; i += 1) {
       t.add('rectangle', `y${i}`, rect(), 'masked');
     }
     const start = performance.now();
@@ -202,5 +210,61 @@ describe('frame node-visit budget', () => {
     // 100 x 80 cells are on screen, so uncached work would be done 8,000 times.
     expect(result.complete).toBe(true);
     expect(result.nodeVisits).toBeGreaterThan(8000 * 5);
+  });
+
+  it('skips every row at once when no column of a huge grid is on screen', () => {
+    const t = makeDoc();
+    // The template sits right of the screen; its rows are so thin that about 10^9 of them are in view.
+    addGrid(t, 'g', ['rectangle', 'r', { width: 1, height: 1e-7, transform: translateM(5000, 0) }], {
+      columns: 1,
+      rows: 1e9,
+      width: 10_000,
+      height: 800,
+      colGap: 0,
+      rowGap: 0,
+    });
+    const start = performance.now();
+    const { result } = run(t);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(result).toEqual({ complete: true, nodeVisits: 1 });
+  });
+
+  it('marks a scroll group whose content was cut off', () => {
+    const t = makeDoc();
+    t.add('scrollGroup', 's', { viewport: { x: 0, y: 0, width: 50, height: 50 } });
+    t.add('rectangle', 'a', rect(10), 's');
+    t.add('rectangle', 'b', rect(10), 's');
+    const { marks } = run(t, { maxNodeVisits: 2 });
+    expect(marks).toHaveLength(1);
+  });
+
+  it('gives no placeholder to a skipped sibling that would not have been drawn', () => {
+    const t = makeDoc();
+    t.add('rectangle', 'first', rect());
+    t.add('artboard', 'hidden', { width: 50, height: 50, visible: false });
+    t.add('artboard', 'transparent', { width: 50, height: 50, opacity: 0 });
+    const { marks, result } = run(t, { maxNodeVisits: 1 });
+    expect(result.complete).toBe(false);
+    expect(marks).toHaveLength(0);
+  });
+
+  it('keeps the placeholder 2 screen px wide at any zoom and node scale', () => {
+    const t = makeDoc();
+    t.add('rectangle', 'first', rect());
+    t.add('artboard', 'ab', { width: 50, height: 50, transform: [2, 0, 0, 2, 0, 0] });
+    const { marks } = run(t, { maxNodeVisits: 1 }, { ...FRAME, viewport: { zoom: 4, panX: 0, panY: 0 } });
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.paint.stroke?.width).toBe(2 / 8);
+  });
+
+  it('reports a complete frame with no visits when there is no document or page', () => {
+    for (const [doc, page] of [
+      [null, PAGE],
+      [makeDoc().doc, 'no-such-page'],
+    ] as const) {
+      const backend = new RecordingBackend();
+      expect(drawScene(backend, doc, page, FRAME)).toEqual({ complete: true, nodeVisits: 0 });
+      expect(backend.draws).toHaveLength(0);
+    }
   });
 });
