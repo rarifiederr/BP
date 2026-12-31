@@ -21,6 +21,7 @@ const TOKEN = /([A-Za-z])|(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/g;
 
 /**
  * Parses absolute `M L C Q Z` path data. Extra coordinate pairs repeat the command (`M` repeats as `L`).
+ * Drawing commands and `Z` before the first `M` are dropped, so drawing, bounds and hit testing see the same path.
  * Parsing stops at the first unknown command (such as an arc), incomplete argument list or non-finite number and
  * returns what it has, so malformed data never throws.
  */
@@ -36,7 +37,9 @@ export function parsePathData(d: string): PathCommand[] {
     i += 1;
     const count = ARG_COUNT[cmd] ?? 0;
     if (cmd === 'Z') {
-      out.push({ type: 'Z' });
+      if (out.length > 0) {
+        out.push({ type: 'Z' });
+      }
       continue;
     }
     let first = true;
@@ -49,7 +52,10 @@ export function parsePathData(d: string): PathCommand[] {
       }
       i += count;
       const n = args as number[];
-      pushCommand(out, cmd, n);
+      // `out` stays empty until the first `M`.
+      if (cmd === 'M' || out.length > 0) {
+        pushCommand(out, cmd, n);
+      }
       if (cmd === 'M') {
         cmd = 'L';
       }
@@ -106,6 +112,7 @@ export function flattenPath(cmds: readonly PathCommand[], tolerance: number): Ou
       cy = cmd.y;
       started = true;
     } else if (!started) {
+      // Hand-built commands only: `parsePathData` never returns a command before the first `M`.
       continue;
     } else if (cmd.type === 'Z') {
       if (cur !== null) {
