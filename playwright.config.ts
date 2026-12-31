@@ -15,7 +15,8 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `pnpm --filter @bp/web exec vite build --mode e2e && pnpm --filter @bp/web exec vite preview --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
+      // Its own outDir: this build has the test hooks, so it must never land in the production `dist` (#101).
+      command: `pnpm --filter @bp/web exec vite build --mode e2e --outDir dist-e2e && pnpm --filter @bp/web exec vite preview --outDir dist-e2e --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
       url: `http://127.0.0.1:${WEB_PORT}`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
