@@ -1,5 +1,6 @@
 import type { Matrix } from '@bp/model';
 import { describe, expect, it } from 'vitest';
+import { leafGeometry } from './draw/geometry';
 import { distanceStats } from './geometry/distance';
 import { applyToPoint, multiply, rotate, scale, transformRect } from './matrix';
 import { fill, makeDoc, PAGE, stroke, translateM, type TestDoc } from './test-helpers';
@@ -431,6 +432,14 @@ describe('path geometry', () => {
     t.add('path', 'empty', { d: '' });
     expect(hit(t, 50, 25)?.id).toBe('c'); // apex of the curve at (50, 25)
     expect(hit(t, 50, 60)).toBeNull();
+  });
+
+  it('neither draws nor hits commands before the first M', () => {
+    const t = makeDoc();
+    const node = t.add('path', 'p', { d: 'L 100 0 L 100 100 Z M 200 0 L 210 0', fills: fill(), strokes: [] });
+    expect(leafGeometry(node)?.fill).toMatchObject({ commands: [{ type: 'M' }, { type: 'L' }] });
+    expect(leafGeometry(node)?.box).toEqual({ x: 200, y: 0, width: 10, height: 0 });
+    expect(hit(t, 80, 20)).toBeNull();
   });
 
   it('handles line caps', () => {
