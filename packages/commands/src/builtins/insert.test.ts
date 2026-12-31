@@ -471,6 +471,18 @@ describe('node.insert reaches every per-node rule the validator runs', () => {
       () => ({ parentId: 'n1', node: grid({ columns: 200, rows: 100 }), descendants: [group('cell', [])] }),
     ],
     [
+      'nested_grid_too_large',
+      () => ({
+        parentId: 'n1',
+        node: grid({ columns: 100, rows: 100 }),
+        descendants: [
+          group('cell', ['rg2']),
+          createNode('repeatGrid', { id: 'rg2', children: ['cell2'], columns: 2, rows: 1 }, () => 'rg2'),
+          group('cell2', []),
+        ],
+      }),
+    ],
+    [
       'cell_out_of_range',
       () => ({
         parentId: 'n1',

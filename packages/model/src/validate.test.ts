@@ -62,6 +62,17 @@ function addNestedSymbols(doc: Raw): void {
   node(doc, 'n11').children.push('m3', 'm2', 'i3');
 }
 
+/**
+ * Adds repeat grid `id` (`columns × rows`, template: an empty group `${id}t`) to the children of `parentId`, a group
+ * such as the sample grid n18's template n19. Returns the new template's id, to nest further.
+ */
+function nestGrid(doc: Raw, parentId: string, id: string, columns: number, rows: number): string {
+  addNode(doc, createNode('group', { id: `${id}t` }));
+  addNode(doc, createNode('repeatGrid', { id, children: [`${id}t`], columns, rows }));
+  node(doc, parentId).children.push(id);
+  return `${id}t`;
+}
+
 interface Case {
   name: string;
   mutate(doc: Raw): void;
@@ -552,6 +563,43 @@ const CASES: Case[] = [
     issues: [['/nodes/n18', 'grid_too_large']],
   },
   {
+    name: '100 × 100 repeat grid in the template of a 100 × 100 grid',
+    mutate: (d) => {
+      Object.assign(node(d, 'n18'), { columns: 100, rows: 100 });
+      nestGrid(d, 'n19', 'gi', 100, 100);
+    },
+    kind: 'reference',
+    issues: [['/nodes/gi', 'nested_grid_too_large']],
+  },
+  {
+    name: 'three nested grids over the cap only together (reported once, at the grid that passes it)',
+    mutate: (d) => {
+      Object.assign(node(d, 'n18'), { columns: 10, rows: 10 });
+      nestGrid(d, nestGrid(d, nestGrid(d, 'n19', 'gi', 10, 10), 'gj', 2, 1), 'gk', 1, 1);
+    },
+    kind: 'reference',
+    issues: [['/nodes/gj', 'nested_grid_too_large']],
+  },
+  {
+    name: 'a nested grid too large by itself is only grid_too_large',
+    mutate: (d) => nestGrid(d, nestGrid(d, 'n19', 'gi', 1000, 11), 'gj', 2, 1),
+    kind: 'reference',
+    issues: [['/nodes/gi', 'grid_too_large']],
+  },
+  {
+    name: 'a grid reached through a component instance in a grid template',
+    mutate: (d) => {
+      addNode(d, createNode('group', { id: 'mgt' }));
+      addNode(d, createNode('repeatGrid', { id: 'mg', children: ['mgt'], columns: 100, rows: 100 }));
+      addNode(d, createNode('symbolMaster', { id: 'mm', states: STATE, children: ['mg'] }));
+      node(d, 'n11').children.push('mm');
+      addInstance(d, 'im', 'mm');
+      node(d, 'n19').children.push('im');
+    },
+    kind: 'reference',
+    issues: [['/nodes/im_mg', 'nested_grid_too_large']],
+  },
+  {
     name: 'cell override column out of range',
     mutate: (d) => (node(d, 'n18').overrides = { '2,0': node(d, 'n18').overrides['1,0'] }),
     kind: 'reference',
@@ -1000,6 +1048,18 @@ describe('rejection of malformed documents', () => {
     expect(deserialize(json)).toMatchObject({ ok: true });
   });
 
+  it.each([
+    ['100 × 100 holding 1 × 1', [100, 100], [1, 1]],
+    ['10 × 10 holding 10 × 10', [10, 10], [10, 10]],
+    ['2 × 1 holding 50 × 100', [2, 1], [50, 100]],
+  ])('accepts nested grids at the cell cap: %s', (_, [columns, rows], [innerColumns, innerRows]) => {
+    const json = mutated((d) => {
+      Object.assign(node(d, 'n18'), { columns, rows });
+      nestGrid(d, nestGrid(d, 'n19', 'gi', innerColumns as number, innerRows as number), 'gj', 1, 1);
+    });
+    expect(deserialize(json)).toMatchObject({ ok: true });
+  });
+
   it.each(CASES)('$name', ({ mutate, kind, issues }) => {
     const result = deserialize(mutated(mutate));
     expect(result.ok).toBe(false);
@@ -1130,6 +1190,27 @@ describe('scale', () => {
   });
 });
 
+describe('nested grid cap', () => {
+  it('reports a long chain of 2 × 1 grids once, where the product first passes the cap', () => {
+    const doc: Raw = sampleDocument();
+    let template = 'n19'; // n18 is 2 × 1 too
+    for (let i = 1; i < 200; i++) {
+      template = nestGrid(doc, template, `g${i}`, 2, 1);
+    }
+    // 2^13 = 8192 cells, 2^14 = 16384: n18 and g1..g12 fit, g13 is the 14th grid.
+    expect(checkReferences(doc).map((i) => [i.path, i.code])).toEqual([['/nodes/g13', 'nested_grid_too_large']]);
+  });
+
+  it('checkInserted flags a grid inserted into a grid template', () => {
+    const doc: Raw = sampleDocument();
+    Object.assign(node(doc, 'n18'), { columns: 100, rows: 100 });
+    nestGrid(doc, 'n19', 'gi', 1, 2);
+    expect(checkInserted(doc, ['gi', 'git', 'n19']).map((i) => [i.path, i.code])).toEqual([
+      ['/nodes/gi', 'nested_grid_too_large'],
+    ]);
+  });
+});
+
 describe('table-driven reference checks', () => {
   it('RESOURCE_FIELDS rejects a dangling image resourceId', () => {
     const doc = sampleDocument();
@@ -1215,6 +1296,7 @@ describe('table-driven reference checks', () => {
       'wrong_resource_kind',
       'child_type_not_allowed',
       'grid_too_large',
+      'nested_grid_too_large',
       'cell_out_of_range',
       'override_target_outside',
       'override_not_applicable',

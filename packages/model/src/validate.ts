@@ -512,6 +512,39 @@ function masterOf(instance: NodeOf<'symbolInstance'>, ctx: CheckContext): NodeOf
   return master.type === 'symbolMaster' ? master : undefined;
 }
 
+/** Per context: a reached grid's cells times those of all its grid ancestors, capped at `maxGridCells + 1`. */
+const gridChainCells = new WeakMap<CheckContext, Map<string, number>>();
+
+/**
+ * The product of `columns × rows` over the strict repeat-grid ancestors of `id` (1 when there are none), capped at
+ * `maxGridCells + 1`: how many times a grid nested there is drawn. Memoized per context, so checking every grid is
+ * O(grids) in all.
+ */
+function gridCellsAbove(id: string, ctx: CheckContext): number {
+  let memo = gridChainCells.get(ctx);
+  if (memo === undefined) {
+    memo = new Map();
+    gridChainCells.set(ctx, memo);
+  }
+  const chain: string[] = []; // grid ancestors not memoized yet, innermost first
+  let above = 1;
+  for (let g = ctx.nearest(id, 'repeatGrid'); g !== undefined; g = ctx.nearest(g, 'repeatGrid')) {
+    const known = memo.get(g);
+    if (known !== undefined) {
+      above = known;
+      break;
+    }
+    chain.push(g);
+  }
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const gridId = chain[i] as string;
+    const grid = ctx.nodeAt(gridId) as NodeOf<'repeatGrid'>;
+    above = Math.min(above * grid.columns * grid.rows, NUMBER_LIMITS.maxGridCells + 1);
+    memo.set(gridId, above);
+  }
+  return above;
+}
+
 /**
  * Rules about where a node's references may point or how its own lists must look, beyond mere
  * existence. One row per `code`. Rows run after the reachability pass, only on reached nodes;
@@ -582,6 +615,27 @@ export const PLACEMENT_CHECKS: readonly PlacementCheck[] = [
             ),
           ]
         : [],
+  },
+  {
+    code: 'nested_grid_too_large',
+    check: (node, ctx) => {
+      if (node.type !== 'repeatGrid') {
+        return [];
+      }
+      const own = node.columns * node.rows;
+      const above = gridCellsAbove(node.id, ctx);
+      // An outer grid already over the cap, or this one alone (`grid_too_large`), is the root cause.
+      return above <= NUMBER_LIMITS.maxGridCells &&
+        own <= NUMBER_LIMITS.maxGridCells &&
+        above * own > NUMBER_LIMITS.maxGridCells
+        ? [
+            problem(
+              [],
+              `${node.columns} columns × ${node.rows} rows inside grids of ${above} cells in all = ${above * own} cells drawn, more than ${NUMBER_LIMITS.maxGridCells}`,
+            ),
+          ]
+        : [];
+    },
   },
   {
     code: 'cell_out_of_range',

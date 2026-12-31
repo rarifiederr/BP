@@ -74,7 +74,10 @@ export const NUMBER_LIMITS = Object.freeze({
   maxGridColumns: 100,
   /** 1..this: repeat grid `columns` and `rows`. */
   maxGridCount: 1_000,
-  /** Most cells a repeat grid may have (`columns × rows`), checked by `grid_too_large`. */
+  /**
+   * Most cells a repeat grid may have (`columns × rows`, checked by `grid_too_large`), and most cells a grid nested in
+   * other grids' templates may draw (the product along its chain of grid ancestors, `nested_grid_too_large`).
+   */
   maxGridCells: 10_000,
   /** 3..this: polygon `sides`. */
   maxPolygonSides: 100,

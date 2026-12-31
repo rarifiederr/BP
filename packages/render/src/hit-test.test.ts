@@ -786,6 +786,22 @@ describe('repeat grid edge cases', () => {
     expect(hit(t, 43, 10)).toBeNull();
   });
 
+  it('hits only the cell that is drawn when the pitch is zero or negative (#101)', () => {
+    const grid = (colGap: number) => {
+      const t = makeDoc();
+      t.add('rectangle', 'tpl', { width: 40, height: 30, strokes: [] });
+      t.doc.pages[0]?.children.splice(0);
+      t.add('repeatGrid', 'rg', { children: ['tpl'], width: 100, height: 100, columns: 3, rows: 2, colGap, rowGap: 0 });
+      return t;
+    };
+    // Pitch x 0: every column on column 0's spot; the last one is drawn and on top.
+    expect(hit(grid(-40), 10, 10)).toMatchObject({ id: 'tpl', cell: { col: 2, row: 0 } });
+    expect(hit(grid(-40), 10, 40)).toMatchObject({ id: 'tpl', cell: { col: 2, row: 1 } });
+    // Pitch x -10: only column 2 is drawn, at x -20..20; column 0's spot (20..40) is empty.
+    expect(hit(grid(-50), 10, 10)).toMatchObject({ id: 'tpl', cell: { col: 2, row: 0 } });
+    expect(hit(grid(-50), 30, 10)).toBeNull();
+  });
+
   it('reports the innermost cell for nested grids', () => {
     const t = makeDoc();
     t.add('rectangle', 'leaf', { width: 10, height: 10, strokes: [] });
