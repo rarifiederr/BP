@@ -4,7 +4,8 @@ import { withNullPrototypes } from './safe-keys';
 import { migrate } from './migrate';
 import { MIGRATIONS } from './migrations';
 import { SCHEMA_VERSION } from './schema';
-import { deserialize } from './serialize';
+import { deserialize, serialize } from './serialize';
+import { sampleDocument } from './testing/sample';
 
 // Version fixtures (ADR 0002 §5): fixtures/v<N>/*.json are never edited once v<N+1> exists.
 const FIXTURES = import.meta.glob<string>('../fixtures/v*/*.json', { eager: true, query: '?raw', import: 'default' });
@@ -56,4 +57,12 @@ describe('version fixtures', () => {
       expect(result).toStrictEqual({ ok: true, doc: JSON.parse(expected), from: version });
     },
   );
+
+  // v1 only: once v2 exists the v1 fixture is frozen while sampleDocument() moves on, so this
+  // skips itself. Whoever bumps SCHEMA_VERSION can repoint it at a v2 copy of the fixture.
+  it.runIf(SCHEMA_VERSION === 1)('sampleDocument() matches v1/document-level-2b.json', () => {
+    const fixture = entries.find((e) => e.version === 1 && e.name === 'document-level-2b');
+    expect(fixture).toBeDefined();
+    expect(JSON.parse(serialize(sampleDocument()))).toStrictEqual(JSON.parse(fixture!.json));
+  });
 });

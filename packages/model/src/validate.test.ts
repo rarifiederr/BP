@@ -995,6 +995,11 @@ describe('rejection of malformed documents', () => {
     expect(deserialize(json)).toMatchObject({ ok: true });
   });
 
+  it('accepts a viewportHeight one less than the height', () => {
+    const json = mutated((d) => (node(d, 'n1').viewportHeight = 811));
+    expect(deserialize(json)).toMatchObject({ ok: true });
+  });
+
   it.each(CASES)('$name', ({ mutate, kind, issues }) => {
     const result = deserialize(mutated(mutate));
     expect(result.ok).toBe(false);
