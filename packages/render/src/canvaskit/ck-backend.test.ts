@@ -201,6 +201,29 @@ describe('CanvasKitBackend (CPU surface)', () => {
     },
   );
 
+  // Same mixed path, filled. (0, 30) is only in the open contour's implied triangle: fill containment uses
+  // every contour, although the band side uses the closed square alone. It is 10 from the square and from
+  // the open contour, so a width 8 stroke does not reach it.
+  it.each(['no', 'an inside', 'an outside'] as const)(
+    'paints and hits the fill of a mixed open/closed path under %s stroke',
+    (kind) => {
+      const t = makeDoc();
+      const strokes =
+        kind === 'no' ? [] : [{ ...stroke(8, kind === 'an inside' ? 'inside' : 'outside'), join: 'round' as const }];
+      t.add('path', 'p', {
+        d: 'M 10 10 L 70 10 L 70 70 L 10 70 Z M -30 20 L 40 20 L 40 90',
+        fills: fill(),
+        strokes,
+        fillRule: 'evenodd',
+        transform: translateM(40, 0),
+      });
+      const r = render(t.doc, 130);
+      expectColor(r.px(40, 30), RED);
+      const hit = hitTest(t.doc, PAGE, { x: 40.5, y: 30.5 }, { zoom: 1, tolerancePx: 0 });
+      expect(hit).toMatchObject({ id: 'p', part: 'fill' });
+    },
+  );
+
   it('blends a translucent group', () => {
     const t = makeDoc();
     t.add('group', 'g', { opacity: 0.5 });
