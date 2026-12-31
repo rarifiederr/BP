@@ -331,7 +331,12 @@ function drawScrollGroup(
   });
 }
 
-/** The inclusive range of cells whose box can touch `[lo, hi]` along one axis. */
+/**
+ * The inclusive range of cells whose box can touch `[lo, hi]` along one axis. A pitch of 0 (a zero-size template with
+ * no gap) puts every cell on the same spot, so only the last, topmost cell is drawn: drawing all of them would cost
+ * `count` times the work for the same picture (#101). A negative or NaN pitch, which only an unvalidated document can
+ * give, is treated the same way. Hit testing (`hitRepeatGrid` in hit-test.ts) tests the same cell.
+ */
 function cellRange(
   lo: number,
   hi: number,
@@ -341,7 +346,7 @@ function cellRange(
   count: number,
 ): [number, number] {
   if (!(pitch > 0)) {
-    return [0, count - 1];
+    return [count - 1, count - 1];
   }
   return [Math.max(0, Math.ceil((lo - origin - size) / pitch)), Math.min(count - 1, Math.floor((hi - origin) / pitch))];
 }

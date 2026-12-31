@@ -820,6 +820,7 @@ export function arbDocument({ maxNodes = 20, maxPages = 3 }: ArbDocumentOptions 
       for (const { id, extra } of instanceOrder) {
         materializeAt(doc, id, extra);
       }
+      fitNestedGrids(doc);
       return withNullPrototypes(doc); // as a loaded document
     });
   });
@@ -855,6 +856,41 @@ function arbFlows(artboardIds: readonly string[]): fc.Arbitrary<Flow[]> {
 }
 
 /** Fills in a generated instance: copies of its master, a state and some pinned props. */
+/**
+ * Shrinks repeat grids nested in other grids' templates (directly or through an instance copy) so the product of
+ * `columns × rows` along every chain of grid ancestors stays within `maxGridCells` (`nested_grid_too_large`), and
+ * drops the cell overrides that fall outside a shrunk grid. Each grid is sized on its own when generated, so only
+ * the tree can tell. One walk from the page roots.
+ */
+function fitNestedGrids(doc: BpDocument): void {
+  const max = NUMBER_LIMITS.maxGridCells;
+  const stack = doc.pages.flatMap((p) => p.children.map((id) => ({ id, above: 1 })));
+  while (stack.length > 0) {
+    const { id, above } = stack.pop() as (typeof stack)[number];
+    const node = doc.nodes[id] as Node;
+    let inner = above;
+    if (node.type === 'repeatGrid') {
+      const budget = Math.floor(max / above);
+      if (node.columns * node.rows > budget) {
+        node.columns = Math.min(node.columns, budget);
+        node.rows = Math.max(1, Math.min(node.rows, Math.floor(budget / node.columns)));
+        for (const cell of Object.keys(node.overrides)) {
+          const [col, row] = cell.split(',').map(Number) as [number, number];
+          if (col >= node.columns || row >= node.rows) {
+            delete node.overrides[cell];
+          }
+        }
+      }
+      inner = above * node.columns * node.rows;
+    }
+    if ('children' in node) {
+      for (const child of node.children) {
+        stack.push({ id: child, above: inner });
+      }
+    }
+  }
+}
+
 function materializeAt(doc: BpDocument, id: string, extra: readonly number[]): void {
   const instance = doc.nodes[id] as Extract<Node, { type: 'symbolInstance' }>;
   const master = doc.nodes[instance.masterId] as Extract<Node, { type: 'symbolMaster' }>;
