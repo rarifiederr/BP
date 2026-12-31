@@ -282,6 +282,35 @@ describe('masks', () => {
     expect(hit(t, 50, 50)?.id).toBe('content');
   });
 
+  it('a group masked by a line hits nothing, not even on the line or its stroke', () => {
+    const t = makeDoc();
+    t.add('group', 'g', { maskId: 'm' });
+    t.add('line', 'm', { x1: 0, y1: 0, x2: 50, y2: 50, strokes: [stroke(20)] }, 'g');
+    t.add('rectangle', 'content', { width: 100, height: 100, fills: fill(), strokes: [] }, 'g');
+    for (const [x, y] of [
+      [25, 25],
+      [30, 20],
+      [80, 80],
+    ] as const) {
+      expect(hit(t, x, y, { tolerancePx: 3 })).toBeNull();
+    }
+  });
+
+  it.each([
+    ['image', { width: 40, height: 30, resourceId: 'res' }],
+    ['video', { width: 40, height: 30, resourceId: 'res' }],
+    ['lottie', { width: 40, height: 30, resourceId: 'res' }],
+    ['text', { frame: { type: 'area', width: 40, height: 30 } }],
+  ] as const)('a %s mask is its geometric box, without stroke reach', (type, props) => {
+    const t = makeDoc();
+    t.add('group', 'g', { maskId: 'm' });
+    t.add(type, 'm', { strokes: [stroke(20, 'outside')], ...props } as never, 'g');
+    t.add('rectangle', 'content', { width: 100, height: 100, fills: fill(), strokes: [] }, 'g');
+    expect(hit(t, 39.5, 29.5, { tolerancePx: 3 })?.id).toBe('content');
+    expect(hit(t, 40.5, 15, { tolerancePx: 3 })).toBeNull();
+    expect(hit(t, 20, 30.5, { tolerancePx: 3 })).toBeNull();
+  });
+
   it('a container mask is the union of its leaves, honoring their transforms', () => {
     const t = makeDoc();
     t.add('group', 'g', { maskId: 'mg' });
