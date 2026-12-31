@@ -4,6 +4,7 @@
   "categories": { "correctness": "off" },
   "ignorePatterns": [
     "**/dist",
+    "**/dist-e2e",
     "coverage",
     "**/src-tauri/target",
     "**/src-tauri/gen",
