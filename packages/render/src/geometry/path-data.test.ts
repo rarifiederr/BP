@@ -42,6 +42,15 @@ describe('parsePathData', () => {
     ]);
   });
 
+  it('drops drawing commands and Z before the first M', () => {
+    expect(parsePathData('L 10 10 L 20 0 Z M 0 0 L 5 0')).toEqual([
+      { type: 'M', x: 0, y: 0 },
+      { type: 'L', x: 5, y: 0 },
+    ]);
+    expect(parsePathData('Z C 1 2 3 4 5 6 Q 7 8 9 10 M 1 1')).toEqual([{ type: 'M', x: 1, y: 1 }]);
+    expect(parsePathData('L 10 10 Z')).toEqual([]);
+  });
+
   it('stops at unsupported commands (arcs) and incomplete arguments without throwing', () => {
     expect(parsePathData('M 0 0 L 1 1 A 5 5 0 0 1 9 9')).toHaveLength(2);
     expect(parsePathData('M 0 0 L 1')).toHaveLength(1);
@@ -61,6 +70,13 @@ describe('flattenPath', () => {
     const drawn = splitContours(cmds).map((c) => c[c.length - 1]?.type === 'Z');
     expect(flattenPath(cmds, 0.1).contours.map((c) => c.closed)).toEqual(drawn);
     expect(drawn).toEqual([false, true, false, true, false]);
+  });
+
+  it('splits like the renderer does when data has commands before the first M', () => {
+    const cmds = parsePathData('L 10 10 L 20 0 Z M 0 0 L 9 0 L 9 9 Z M 20 0 L 29 0');
+    const drawn = splitContours(cmds).map((c) => c[c.length - 1]?.type === 'Z');
+    expect(flattenPath(cmds, 0.1).contours.map((c) => c.closed)).toEqual(drawn);
+    expect(drawn).toEqual([true, false]);
   });
 
   it('starts a new contour at the previous start after Z', () => {
