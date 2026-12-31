@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pointInOutline } from './distance';
+import { splitContours } from '../draw/geometry';
 import { flattenPath, parsePathData } from './path-data';
 
 describe('parsePathData', () => {
@@ -53,6 +54,13 @@ describe('flattenPath', () => {
     const o = flattenPath(parsePathData('M 0 0 L 10 0 L 10 10 Z M 20 0 L 30 0'), 0.1);
     expect(o.contours.map((c) => c.closed)).toEqual([true, false]);
     expect(Array.from(o.contours[0]?.points ?? [])).toEqual([0, 0, 10, 0, 10, 10]);
+  });
+
+  it('marks a contour closed exactly when it ends in Z, splitting like the renderer does', () => {
+    const cmds = parsePathData('M 0 0 L 9 0 L 9 9 M 20 0 L 29 0 Z L 25 9 M 40 0 L 49 0 Z Z M 60 0 L 69 0');
+    const drawn = splitContours(cmds).map((c) => c[c.length - 1]?.type === 'Z');
+    expect(flattenPath(cmds, 0.1).contours.map((c) => c.closed)).toEqual(drawn);
+    expect(drawn).toEqual([false, true, false, true, false]);
   });
 
   it('starts a new contour at the previous start after Z', () => {

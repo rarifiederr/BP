@@ -4,6 +4,7 @@ import type { CanvasKit, Surface } from 'canvaskit-wasm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { drawScene } from '../draw/draw-scene';
 import { drawOverlay } from '../draw/overlay';
+import { hitTest } from '../hit-test';
 import { fill, makeDoc, PAGE, stroke, translateM, type TestDoc } from '../test-helpers';
 import { CanvasKitBackend } from './ck-backend';
 import { loadNodeCanvasKit } from './node-canvaskit';
@@ -150,6 +151,55 @@ describe('CanvasKitBackend (CPU surface)', () => {
     expectColor(r.px(10, 10), PASTEBOARD);
     expectColor(r.px(50, 5), PASTEBOARD);
   });
+
+  it('draws no child pixels in a group masked by a line', () => {
+    const t = makeDoc();
+    t.add('group', 'g', { maskId: 'm' });
+    t.add('line', 'm', { x1: 10, y1: 10, x2: 60, y2: 60, strokes: [stroke(20)] }, 'g');
+    t.add('rectangle', 'r', { width: 100, height: 100, fills: fill(), strokes: [] }, 'g');
+    const r = one(t);
+    for (let y = 0; y < 100; y += 1) {
+      for (let x = 0; x < 100; x += 1) {
+        expect(r.px(x, y)).toEqual(PASTEBOARD);
+      }
+    }
+  });
+
+  // A closed square (10..70) and an open contour which, implicitly closed, is a triangle overlapping the
+  // square's left edge and reaching outside it. Only the closed square decides the side of the band.
+  it.each(['inside', 'outside'] as const)(
+    'hits an %s stroke of a mixed open/closed path where it is drawn',
+    (align) => {
+      const t = makeDoc();
+      t.add('path', 'p', {
+        d: 'M 10 10 L 70 10 L 70 70 L 10 70 Z M -30 20 L 40 20 L 40 90',
+        fills: [],
+        strokes: [{ ...stroke(8, align), join: 'round' }],
+        fillRule: 'evenodd',
+        transform: translateM(40, 0),
+      });
+      const r = render(t.doc, 130);
+      const part = (x: number, y: number) => hitTest(t.doc, PAGE, { x, y }, { zoom: 1, tolerancePx: 0 })?.part ?? null;
+      // Path point (14, 30) is in the inside band, (5, 40) in the outside one; the triangle covers both.
+      const [band, off] = align === 'inside' ? [14, 5] : [5, 14];
+      const y = align === 'inside' ? 30.5 : 40.5;
+      expectColor(r.px(40 + band, y), BLACK);
+      expect(part(40 + band + 0.5, y)).toBe('stroke');
+      expectColor(r.px(40 + off, y), PASTEBOARD);
+      expect(part(40 + off + 0.5, y)).toBeNull();
+      // Every solidly painted pixel hits and every untouched one misses (antialiased pixels are skipped).
+      const wrong: string[] = [];
+      for (let py = 0; py < 100; py += 1) {
+        for (let px = 0; px < 130; px += 1) {
+          const [red] = r.px(px, py);
+          if ((red === 0) !== (part(px + 0.5, py + 0.5) === 'stroke') && (red === 0 || red === PASTEBOARD[0])) {
+            wrong.push(`${px},${py}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    },
+  );
 
   it('blends a translucent group', () => {
     const t = makeDoc();
