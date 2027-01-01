@@ -8,7 +8,7 @@ import {
 } from '@bp/model';
 import { applyPatches, enablePatches, freeze, type Patch, produceWithPatches } from 'immer';
 import { type Command, CommandError, type CommandArgsMap, CommandValidationError } from './command';
-import { compactPatches, History, type HistoryEntry } from './history';
+import { GesturePatches, History, type HistoryEntry } from './history';
 import type { CommandRegistry } from './registry';
 import {
   emptySelection,
@@ -50,8 +50,11 @@ export interface EditorOptions {
   document: BpDocument;
   registry: CommandRegistry;
   ids?: IdGenerator;
-  /** Defaults: Infinity, 500_000. */
-  history?: { maxEntries?: number; maxPatchOps?: number };
+  /**
+   * Defaults: Infinity, 500_000, 500_000. `maxPatchOps` evicts old undo entries. `maxGesturePatchOps` bounds an open
+   * gesture: a dispatch that would pass it, even after compaction, is refused with `gesture_too_large`.
+   */
+  history?: { maxEntries?: number; maxPatchOps?: number; maxGesturePatchOps?: number };
   /** Default 'off'. */
   validate?: 'off' | 'commit' | 'every';
 }
@@ -95,8 +98,7 @@ interface Gesture {
   readonly documentBefore: BpDocument;
   readonly label: string | undefined;
   firstLabel: string | undefined;
-  patches: Patch[];
-  inversePatches: Patch[];
+  readonly patches: GesturePatches;
   readonly selectionBefore: Selection;
 }
 
@@ -124,6 +126,7 @@ export function createEditor(opts: EditorOptions): Editor {
     maxEntries: opts.history?.maxEntries ?? Infinity,
     maxPatchOps: opts.history?.maxPatchOps ?? 500_000,
   });
+  const maxGesturePatchOps = opts.history?.maxGesturePatchOps ?? 500_000;
   const listeners = new Set<(state: EditorState, change: EditorChange) => void>();
 
   let doc: BpDocument;
@@ -139,7 +142,7 @@ export function createEditor(opts: EditorOptions): Editor {
   function buildState(): EditorState {
     const top = history.undoTop;
     const redoTop = history.redoTop;
-    const gestureHasPatches = gesture !== null && gesture.patches.length > 0;
+    const gestureHasPatches = gesture !== null && !gesture.patches.isEmpty;
     return Object.freeze({
       document: doc,
       selection,
@@ -227,13 +230,15 @@ export function createEditor(opts: EditorOptions): Editor {
       check(nextDoc);
     }
     const label = typeof def.label === 'function' ? def.label(command.args) : def.label;
+    if (gesture && !gesture.patches.add(patches, inversePatches)) {
+      const message = `"${command.type}" would take the open gesture over ${maxGesturePatchOps} patch ops`;
+      return { ok: false, error: new CommandError('gesture_too_large', message) };
+    }
     lastCommand = command;
     doc = nextDoc;
     selection = nextSelection;
     if (gesture) {
       gesture.firstLabel ??= label;
-      gesture.patches.push(...patches);
-      gesture.inversePatches.unshift(...inversePatches);
       history.clearRedo(); // the first patch-producing dispatch in a gesture clears redo
     } else {
       history.push({
@@ -277,12 +282,12 @@ export function createEditor(opts: EditorOptions): Editor {
     gesture = null;
     doc = g.documentBefore;
     selection = nextSelection;
-    commit({ source: 'cancel', patches: g.inversePatches });
+    commit({ source: 'cancel', patches: g.patches.inverse() });
   }
 
   function finish(): void {
     const g = gesture as Gesture;
-    if (g.patches.length === 0) {
+    if (g.patches.isEmpty) {
       gesture = null;
       commit({ source: 'meta', patches: [] });
       return;
@@ -295,7 +300,7 @@ export function createEditor(opts: EditorOptions): Editor {
         throw error;
       }
     }
-    const { patches, inversePatches } = compactPatches(g.patches, g.inversePatches);
+    const { patches, inversePatches } = g.patches.compacted();
     gesture = null;
     history.push({
       id: nextEntryId++,
@@ -362,8 +367,7 @@ export function createEditor(opts: EditorOptions): Editor {
         documentBefore: doc,
         label,
         firstLabel: undefined,
-        patches: [],
-        inversePatches: [],
+        patches: new GesturePatches(maxGesturePatchOps),
         selectionBefore: selection,
       };
       commit({ source: 'meta', patches: [] });
