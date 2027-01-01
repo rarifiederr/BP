@@ -392,7 +392,7 @@ describe('CanvasView incomplete-frame notice', () => {
       renderer.lastFrame = { complete, nodeVisits: 1 };
       act(() => options.onFrame?.(renderer as unknown as Renderer));
     };
-    return { created, commits, frame };
+    return { created, createRenderer, commits, frame };
   }
 
   it('has an empty polite live region and no notice while frames are complete', async () => {
@@ -454,6 +454,21 @@ describe('CanvasView incomplete-frame notice', () => {
     expect(created).toHaveLength(2);
     expect(screen.getByTestId('canvas-notice-message')).toBeTruthy();
     frame(true, 1);
+    expect(screen.queryByTestId('canvas-notice-message')).toBeNull();
+  });
+
+  it('hides the notice when the canvas goes into the error state', async () => {
+    vi.useFakeTimers();
+    const { createRenderer, frame } = await mount();
+    frame(false);
+    createRenderer.mockImplementationOnce(() => {
+      throw new Error('no surface');
+    });
+    act(() => createRenderer.mock.calls[0]?.[2].onContextLost?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONTEXT_RESTORE_TIMEOUT_MS + 10);
+    });
+    expect(screen.getByTestId('canvas-error')).toBeTruthy();
     expect(screen.queryByTestId('canvas-notice-message')).toBeNull();
   });
 });

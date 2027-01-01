@@ -22,9 +22,9 @@ import { DEFAULT_VIEWPORT, screenToDocument, type Point, type Viewport } from '.
 export interface RendererOptions {
   /** `auto` (default) tries WebGL2 and falls back to software. */
   readonly backend?: BackendChoice;
-  /** The browser lost the WebGL context; frames are skipped until it comes back. */
   /** Called after each frame is flushed, with {@link Renderer.lastFrame} already set to that frame's result. */
   readonly onFrame?: (renderer: Renderer) => void;
+  /** The browser lost the WebGL context; frames are skipped until it comes back. */
   readonly onContextLost?: () => void;
   readonly onContextRestored?: () => void;
 }

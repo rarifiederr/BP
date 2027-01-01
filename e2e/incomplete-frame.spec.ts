@@ -96,6 +96,11 @@ test('the notice sits at the bottom centre of the canvas and lets pointer input 
   await setViewport(page, { zoom: 1, panX: 0, panY: 0 });
   const message = page.getByTestId('canvas-notice-message');
   await expect(message).toBeVisible();
+  // The toast surface and on-toast text, at 12 px Source Sans 3.
+  await expect(message).toHaveCSS('font-size', '12px');
+  await expect(message).toHaveCSS('font-family', /^"?Source Sans 3/);
+  await expect(message).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(message).toHaveCSS('background-color', 'rgb(44, 44, 44)');
 
   const box = (await message.boundingBox())!;
   const canvas = (await page.getByTestId('canvas').boundingBox())!;
