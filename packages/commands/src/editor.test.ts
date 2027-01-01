@@ -768,3 +768,127 @@ describe('reserved ids (prototype keys)', () => {
     expect(editor.getState().selection.ids).toEqual(['n2']);
   });
 });
+
+describe('open gesture size (#96)', () => {
+  const rect = (prefix: string) => createNode('rectangle', {}, sequentialIds(prefix));
+  const insert = (editor: ReturnType<typeof make>, prefix: string) =>
+    editor.dispatch('node.insert', { parentId: 'n1', node: rect(prefix) }); // 4 ops
+  const cancelledOps = (editor: ReturnType<typeof make>): number => {
+    let ops = -1;
+    const off = editor.subscribe((_, change) => (ops = change.patches?.length ?? -1));
+    editor.cancelGesture();
+    off();
+    return ops;
+  };
+
+  it('compacts while open, so 10k replace-only dispatches stay small and are one undo step', () => {
+    const editor = make({ validate: 'off', history: { maxGesturePatchOps: 2000 } });
+    const start = editor.getState().document;
+    const run = () => {
+      editor.beginGesture();
+      for (let i = 0; i < 10_000; i++) {
+        expect(editor.dispatch('node.move', { ids: ['n2'], dx: 1, dy: 1 }).ok).toBe(true);
+      }
+    };
+    run();
+    expect(cancelledOps(editor)).toBeLessThanOrEqual(1024);
+    expect(editor.getState().document).toBe(start);
+
+    run();
+    const final = editor.getState().document;
+    editor.endGesture();
+    expect(editor.undo()).toBe(true);
+    expect(editor.getState().document).toStrictEqual(start);
+    expect(editor.undo()).toBe(false);
+    expect(editor.redo()).toBe(true);
+    expect(editor.getState().document).toStrictEqual(final);
+  });
+
+  it('compacts before refusing, even below the compaction floor', () => {
+    const editor = make({ history: { maxGesturePatchOps: 4 } });
+    editor.beginGesture();
+    for (let i = 0; i < 10; i++) {
+      expect(editor.dispatch('node.move', { ids: ['n2'], dx: 1, dy: 1 }).ok).toBe(true);
+    }
+    expect(x(editor.getState().document, 'n2')).toBe(30);
+  });
+
+  it('refuses a dispatch over the cap, keeping the gesture and everything else unchanged', () => {
+    const editor = make({ history: { maxGesturePatchOps: 10 } });
+    const start = editor.getState().document;
+    editor.beginGesture();
+    expect(insert(editor, 'a').ok).toBe(true);
+    expect(insert(editor, 'b').ok).toBe(true);
+    const state = editor.getState();
+    const last = editor.getLastCommand();
+    const listener = vi.fn<() => void>();
+    editor.subscribe(listener);
+    const refused = insert(editor, 'c');
+    expect(refused.ok ? null : refused.error).toBeInstanceOf(CommandError);
+    expect(refused.ok ? null : refused.error.code).toBe('gesture_too_large');
+    expect(editor.getState()).toBe(state);
+    expect(editor.getState().inGesture).toBe(true);
+    expect(editor.getLastCommand()).toBe(last);
+    expect(listener).not.toHaveBeenCalled();
+
+    const final = editor.getState().document;
+    editor.endGesture();
+    editor.undo();
+    expect(editor.getState().document).toStrictEqual(start);
+    expect(editor.undo()).toBe(false);
+    editor.redo();
+    expect(editor.getState().document).toStrictEqual(final);
+  });
+
+  it('cancelGesture after a refusal restores the original', () => {
+    const editor = make({ history: { maxGesturePatchOps: 4 } });
+    const start = editor.getState().document;
+    editor.beginGesture();
+    expect(insert(editor, 'a').ok).toBe(true);
+    expect(insert(editor, 'b').ok).toBe(false);
+    editor.cancelGesture();
+    expect(editor.getState().document).toBe(start);
+    expect(editor.getState()).toMatchObject({ canUndo: false, dirty: false });
+  });
+
+  it('a refused first dispatch keeps redo and records nothing', () => {
+    const editor = make({ history: { maxGesturePatchOps: 2 } });
+    editor.dispatch('node.rename', { id: 'n2', name: 'a' });
+    editor.undo();
+    editor.beginGesture();
+    expect(insert(editor, 'a').ok).toBe(false);
+    expect(editor.getState().dirty).toBe(false);
+    editor.endGesture();
+    expect(editor.getState()).toMatchObject({ canUndo: false, canRedo: true });
+  });
+
+  it('does not limit dispatches outside gestures', () => {
+    const editor = make({ history: { maxGesturePatchOps: 1 } });
+    expect(insert(editor, 'a').ok).toBe(true);
+  });
+
+  it('undoes a long mixed gesture to the original exactly, through compactions', () => {
+    const editor = make({ validate: 'off' });
+    const start = editor.getState().document;
+    editor.beginGesture();
+    const moves = () => {
+      for (let i = 0; i < 600; i++) {
+        editor.dispatch('node.move', { ids: ['n2'], dx: 1, dy: 0 });
+      }
+    };
+    moves(); // compacted while still replace-only
+    insert(editor, 'a');
+    editor.dispatch('node.move', { ids: ['a1'], dx: 3, dy: 3 });
+    editor.dispatch('node.rename', { id: 'a1', name: 'first' });
+    editor.dispatch('node.rename', { id: 'a1', name: 'second' });
+    moves(); // past the threshold again, no longer compactable
+    editor.dispatch('node.delete', { ids: ['a1'] });
+    insert(editor, 'b');
+    const final = editor.getState().document;
+    editor.endGesture();
+    editor.undo();
+    expect(editor.getState().document).toStrictEqual(start);
+    editor.redo();
+    expect(editor.getState().document).toStrictEqual(final);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compactPatches, History, type HistoryEntry } from './history';
+import { compactPatches, GesturePatches, History, type HistoryEntry } from './history';
 import { emptySelection } from './selection';
 import { sampleDocument } from '@bp/model/testing';
 import type { Patch } from 'immer';
@@ -51,5 +51,42 @@ describe('compactPatches', () => {
     const p = [r(['a'], 1), r(['a', 0], 1)];
     expect(compactPatches(p, []).patches).toBe(p);
     expect(compactPatches([], []).patches).toEqual([]);
+  });
+});
+
+describe('GesturePatches', () => {
+  const r = (path: (string | number)[], value: unknown) => ({ op: 'replace' as const, path, value });
+  const add = (path: (string | number)[], value: unknown) => ({ op: 'add' as const, path, value });
+
+  it('lists inverse patches newest addition first, keeping the order within each', () => {
+    const g = new GesturePatches(Infinity);
+    g.add([add(['a'], 1)], [r(['a'], 1), r(['a'], 2)]);
+    g.add([add(['b'], 1)], [r(['b'], 3), r(['b'], 4)]);
+    expect(g.inverse().map((p) => p.value)).toEqual([3, 4, 1, 2]);
+  });
+
+  it('stays bounded over many replaces of the same paths', () => {
+    const g = new GesturePatches(Infinity);
+    for (let i = 0; i < 10_000; i++) {
+      g.add([r(['a'], i + 1)], [r(['a'], i)]);
+      expect(g.inverse().length).toBeLessThanOrEqual(513);
+    }
+    expect(g.compacted()).toEqual({ patches: [r(['a'], 10_000)], inversePatches: [r(['a'], 0)] });
+  });
+
+  it('refuses an addition over the cap without changing anything, then accepts one that fits', () => {
+    const g = new GesturePatches(4);
+    expect(g.add([add(['a'], 1)], [r(['a'], 0)])).toBe(true);
+    expect(g.add([add(['b'], 1), add(['c'], 1)], [r(['b'], 0), r(['c'], 0)])).toBe(false);
+    expect(g.inverse()).toEqual([r(['a'], 0)]);
+    expect(g.add([add(['d'], 1)], [r(['d'], 0)])).toBe(true);
+    expect(g.inverse()).toEqual([r(['d'], 0), r(['a'], 0)]);
+  });
+
+  it('takes an addition too large to spread into a function call', () => {
+    const g = new GesturePatches(Infinity);
+    const many = Array.from({ length: 300_000 }, (_, i) => add(['a', i], i));
+    expect(g.add(many, many)).toBe(true);
+    expect(g.inverse()).toHaveLength(300_000);
   });
 });
