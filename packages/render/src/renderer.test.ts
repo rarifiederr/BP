@@ -112,7 +112,7 @@ describe('Renderer', () => {
   it('reports an incomplete frame, then a complete one', async () => {
     const onFrame = vi.fn<(r: Renderer) => void>();
     const { renderer } = setup(true, { onFrame });
-    // 10,000 cells of a group with 201 rectangles, all but one hidden: over the node-visit budget, and cheap to walk.
+    // 10,000 cells of a group with 201 rectangles, all but one hidden: over the work budget, and cheap to walk.
     const t = makeDoc();
     const props = { columns: 100, rows: 100, width: 200, height: 200, colGap: 0, rowGap: 0 };
     t.add('repeatGrid', 'g', { ...props, children: ['cell'] });
