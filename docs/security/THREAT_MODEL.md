@@ -362,33 +362,77 @@ by magic bytes only (§5.6).
 
 ## 6. Renderer
 
-### 6.1 Work per frame (#101, #281)
+### 6.1 Work per frame (#101, #281, #287)
 
 The validator caps the cells along each chain of nested repeat grids (`maxGridCells`, ADR 0002), but not the work of a
-whole frame: cells times template size, or many sibling grids, can ask a valid document for billions of node draws.
-`drawScene` therefore makes at most **2,000,000 node visits per frame** (`maxFrameNodeVisits`). A visit is one request
-to draw a node, a repeat-grid cell's template included, whether or not it paints. When the budget is used up the walk
-stops, and `drawScene` returns `complete: false`. It marks what it skipped where a box is known without walking the
-subtree (artboards, repeat grids, scroll groups), with at most 64 placeholders (`maxFramePlaceholders`). Work that
-walks a subtree or a child list (a grid template's box, a container mask's box, a group's mask split) is done once per
-node per frame. This also bounds documents that reach the renderer without validation in the number of cells; it is not
-a substitute for validation.
+whole frame: cells times template size, or many sibling grids, can ask a valid document for billions of node draws, and
+one node's draw can cost from one rect fill to hundreds of rasterizations of a 2 MiB path. `drawScene`
+(`packages/render/src/draw/draw-scene.ts`, ADR 0005) therefore spends at most **2,000,000 units of work per frame**
+(`maxFrameWork`; it was `maxFrameNodeVisits`, a node count, before #294). Each cost is charged before the work is done:
+
+| What                                                                                   | Units                                         |
+| -------------------------------------------------------------------------------------- | --------------------------------------------- |
+| A visit: one request to draw a node or a grid cell's template, painted or not          | 1                                             |
+| Each path draw or clip of a leaf that isn't culled (a fill, a stroke, a stroke's clip) | `1 + floor(commands / 10)` (rect and oval: 1) |
+| A dashed stroke, on top                                                                | `floor(min(10^6, dashes) / 10)`               |
+| A group's mask shape, per group visit                                                  | `1 + floor(commands / 10)`                    |
+| An artboard that isn't culled                                                          | 1 per fill                                    |
+| A filter layer (leaf or container)                                                     | 10                                            |
+| A background blur                                                                      | 10 plus one draw of the node's shape          |
+
+`dashes` is estimated from an upper bound on the outline's length (a rect or oval's box perimeter, a path's control
+polygon), so it errs high. The path term multiplies the draws because each draw rasterizes the whole path. A NaN cost
+or limit refuses (`charge` fails closed).
+
+When a cost doesn't fit, that node and every later one is skipped, so the cut is a clean suffix in paint order, and
+`drawScene` returns `complete: false`. A single extreme node (a 2 MiB path with 100 fills) can be over the limit on its
+own and is then not drawn. It marks what it skipped where a box is known without walking the subtree (artboards, repeat
+grids, scroll groups), with at most 64 placeholders (`maxFramePlaceholders`), searching at most 10,000 siblings per
+child list (`maxSkippedSiblingScan`). Work that walks a subtree or a child list (a grid template's box, a container
+mask's box, a group's mask split) is done once per node per frame.
+
+**Measured cost per unit** (Security reviews of #294; CanvasKit 0.42, CPU surface, 1920x1080, Node). The reference is a
+10 x 10 rect fill, 1 unit, at 0.015 ms, so the worst intended frame is about 30 s on the CPU backend. A 1,000-command
+path fills in 1.0 to 1.3 ms (101 units, about 0.01 ms per unit) and dashed strokes run at about 0.003 ms per unit, both
+under the reference; the slowest 500,000-segment fill measured took 3.4 s (about 0.07 ms per unit). **Solid strokes of
+self-overlapping paths are the widest spread:** a 500,000-segment zigzag stroked at width 4 takes 5.8 s for 50,001
+units, about 0.12 ms per unit or 8 times the reference, so a frame made only of such strokes can take about 4 minutes. The WebGL backend has not been measured; calibrating the constants there is #295.
+
+Not modeled yet:
+
+- **Area.** A draw costs the same at 10 px as full-screen. Measured: a full-screen translucent rect fill takes 107 ms (1
+  unit), a drop-shadow layer 368 ms (10 units), a background blur 600 ms (about 11). A shadow offset can grow every grid
+  cell's layer to the whole screen at low zoom. #296 charges filter layers and blurs by on-screen area.
+- **Layers** (`saveLayer` for opacity, blending and isolation) cost nothing yet (#295).
+- **The first-visit path parse.** `leafGeometry` parses a path's `d` (up to `maxPathDataLength`, 2 MiB) before the
+  leaf is charged. It is cached per node object, so it is bounded by the document's size, not by the number of visits;
+  an edit re-parses only the node it replaced.
+
+**Unvalidated documents.** Shared children and cycles are rejected by `checkReferences` (§5.5), but a document can reach
+the renderer without validation (an edit or migration bug, later plugins). The budget bounds the draw walk. The walks
+outside it visit each node once (#298): `isolatingContainers` memoizes its answer per node and treats a cycle as
+blending (an extra layer, not a missing one), and `boundsInSpace` keeps a seen set, so a repeat visit adds nothing to a
+box (which can then be too small, for invalid input only). Both keep the depth cap of 256, and so does the draw walk;
+`maxSkippedSiblingScan` bounds the placeholder search, which runs once per open level after the cut, to 256 x 10,000
+sibling lookups. Still unguarded (#299): `geometryBox` (selection overlay; in `drawScene` only on leaf masks) has the
+depth cap but no seen set, and the hit test has neither, so a cycle overflows the stack on hover. None of this is a
+substitute for validation.
 
 Accepted or open:
 
-- The budget counts nodes, not their cost. A frame at the limit can still take seconds, and every pan or zoom repeats
-  it. A node with many paints or costly effects (#115) costs more than one visit's worth.
+- The budget bounds the frame, not its time: a frame at the limit takes tens of seconds on the CPU backend (minutes with
+  the stroke spread above), and every pan or zoom repeats it (#115, #295, #296).
 - While the latest frame is incomplete, the canvas shows a passive notice (#286). Raster export and Preview don't use
   `drawScene` yet; when they do, they must check `complete` too (#31).
 
 ## 7. Open findings by area
 
-| Area             | Issues                                   |
-| ---------------- | ---------------------------------------- |
-| `.bp` loading    | #143, #229, #230, #235, #243, #96 item 1 |
-| Desktop file IPC | #147                                     |
-| Recent files     | #198 items 1 and 2, #204                 |
-| Recovery         | #190, #192                               |
-| Native menu bar  | #166                                     |
-| Renderer         | #101, #111, #115, #118, #240, #281       |
-| Process and CI   | #68, #94, #186                           |
+| Area             | Issues                                               |
+| ---------------- | ---------------------------------------------------- |
+| `.bp` loading    | #143, #229, #230, #235, #243, #96 item 1             |
+| Desktop file IPC | #147                                                 |
+| Recent files     | #198 items 1 and 2, #204                             |
+| Recovery         | #190, #192                                           |
+| Native menu bar  | #166                                                 |
+| Renderer         | #101, #111, #115, #118, #240, #281, #295, #296, #299 |
+| Process and CI   | #68, #94, #186                                       |
