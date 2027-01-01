@@ -1,9 +1,17 @@
-import { DOCUMENT_LIMITS, solidPaint, validateDocument } from '@bp/model';
+import { DOCUMENT_LIMITS, solidPaint, validateDocument, type GroupNode, type Node } from '@bp/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as bounds from '../geometry/bounds';
+import * as matrix from '../matrix';
 import { fill, makeDoc, PAGE, RecordingBackend, translateM, type TestDoc } from '../test-helpers';
 import type { FrameInfo, PaintSpec, ShapeSpec } from './backend';
-import { drawScene, maxFrameWork, maxFramePlaceholders, type DrawSceneOptions } from './draw-scene';
+import {
+  drawScene,
+  maxFrameWork,
+  maxFramePlaceholders,
+  maxSkippedSiblingScan,
+  type DrawSceneOptions,
+} from './draw-scene';
+import { isolatingContainers } from './isolation';
 import { parseColor } from './paint';
 import { SKIPPED_CONTENT_COLOR } from './theme';
 
@@ -533,4 +541,158 @@ describe('frame work weighting', () => {
     // Visit, fill, filter layer, and the background blur with the clip of its shape.
     expect(draw(t).result).toEqual({ complete: true, work: 1 + 1 + 10 + 11 });
   });
+});
+
+describe('skipped siblings after a cut-off (#287)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** A group that fits in a budget of 1, `groups` boxless siblings, then an artboard. */
+  function cutOff(groups: number): TestDoc {
+    const t = makeDoc();
+    t.add('group', 'first');
+    for (let i = 0; i < groups; i += 1) {
+      t.add('group', `g${i}`);
+    }
+    t.add('artboard', 'ab', { width: 50, height: 50 });
+    return t;
+  }
+
+  it(`looks at no more than ${maxSkippedSiblingScan} of them for placeholders`, () => {
+    // The artboard is the last sibling the search reaches, then the first it doesn't.
+    expect(run(cutOff(maxSkippedSiblingScan - 1), { maxWork: 1 }).marks).toHaveLength(1);
+    const past = run(cutOff(maxSkippedSiblingScan), { maxWork: 1 });
+    expect(past.marks).toHaveLength(0);
+    expect(past.result.complete).toBe(false);
+  });
+
+  it('computes no matrix for a sibling without its own box', () => {
+    const multiply = vi.spyOn(matrix, 'multiply');
+    const calls = (groups: number): number => {
+      multiply.mockClear();
+      run(cutOff(groups), { maxWork: 1 });
+      return multiply.mock.calls.length;
+    };
+    // 99 more boxless siblings to skip, no more matrices.
+    expect(calls(100)).toBe(calls(1));
+  });
+});
+
+describe('unvalidated documents with shared children or cycles (#287)', () => {
+  const LEVELS = 40;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Two groups per level, each with both groups of the next level as children: 2^40 paths through 82 nodes. */
+  function dag(): TestDoc {
+    const t = makeDoc();
+    t.add('rectangle', `a${LEVELS}`, { ...rect(10), blendMode: 'multiply' });
+    t.add('rectangle', `b${LEVELS}`, rect(20));
+    for (let level = LEVELS - 1; level >= 0; level -= 1) {
+      for (const side of ['a', 'b']) {
+        t.add('group', `${side}${level}`).children.push(`a${level + 1}`, `b${level + 1}`);
+      }
+    }
+    t.doc.pages[0]?.children.splice(0);
+    return t;
+  }
+
+  /** Counts node lookups, and throws past `limit` so that an unbounded walk fails instead of hanging. */
+  function countReads(doc: TestDoc['doc'], limit: number): () => number {
+    let reads = 0;
+    doc.nodes = new Proxy(doc.nodes, {
+      get(target, key) {
+        reads += 1;
+        if (reads > limit) {
+          throw new Error(`more than ${limit} node lookups`);
+        }
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    return () => reads;
+  }
+
+  it.each([
+    ['a small budget', 1000],
+    ['the default budget', maxFrameWork],
+  ])(
+    'finishes drawScene on a DAG used as content, mask and grid template (%s)',
+    (_name, maxWork) => {
+      const t = dag();
+      // A container mask and a grid template are both measured with `boundsInSpace`, outside the budget.
+      t.add('group', 'masked', { maskId: 'a0' }).children.push('a0', `b${LEVELS}`);
+      const props = { columns: 1, rows: 1, width: 100, height: 100, colGap: 0, rowGap: 0 };
+      t.add('repeatGrid', 'grid', { ...props, children: ['b0'] });
+      expect(validateDocument(t.doc).ok).toBe(false);
+      // One lookup per visit at most, and a few hundred for the walks outside the budget.
+      const reads = countReads(t.doc, maxWork + 1000);
+      const containerBoxes = vi.spyOn(bounds, 'boundsInSpace');
+      const start = performance.now();
+      const result = drawScene(new CountingBackend(), t.doc, PAGE, FRAME, { maxWork });
+      expect(performance.now() - start).toBeLessThan(WALL_CLOCK_CEILING_MS);
+      expect(result.complete).toBe(false);
+      expect(result.work).toBeLessThanOrEqual(maxWork);
+      expect(reads()).toBeGreaterThan(0);
+      expect(containerBoxes).toHaveBeenCalledTimes(1); // the mask
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
+
+  it('walks each shared node once to find the isolating containers', () => {
+    const t = dag();
+    t.doc.pages[0]?.children.push('a0', 'b0');
+    const reads = countReads(t.doc, 1000);
+    const set = isolatingContainers(t.doc);
+    // Every group has a blending leaf below it.
+    expect(set.size).toBe(2 * LEVELS);
+    expect(reads()).toBeLessThan(5 * LEVELS);
+  });
+
+  it('measures each shared node once', () => {
+    const t = dag();
+    const root = t.doc.nodes.a0 as Node;
+    const reads = countReads(t.doc, 1000);
+    expect(bounds.boundsInSpace(t.doc, root, translateM(0, 0))).toEqual({ x: 0, y: 0, width: 20, height: 20 });
+    expect(reads()).toBeLessThan(10 * LEVELS);
+  });
+
+  /** `a` contains itself twice and `b`; `b` contains `a` and a rectangle. */
+  function cycle(): TestDoc {
+    const t = makeDoc();
+    t.add('group', 'a');
+    t.add('group', 'b', {}, 'a');
+    t.add('rectangle', 'r', rect(10), 'b');
+    (t.doc.nodes.a as GroupNode).children.push('a', 'a');
+    (t.doc.nodes.b as GroupNode).children.push('a');
+    return t;
+  }
+
+  it('measures a cycle once round', () => {
+    const t = cycle();
+    const reads = countReads(t.doc, 100);
+    const box = bounds.boundsInSpace(t.doc, t.doc.nodes.a as Node, translateM(0, 0));
+    expect(box).toEqual({ x: 0, y: 0, width: 10, height: 10 });
+    expect(reads()).toBeLessThan(30);
+  });
+
+  it('treats a cycle as isolating', () => {
+    const t = cycle();
+    // Something blends, so the walk runs, though nothing in the cycle does.
+    t.add('rectangle', 'm', { ...rect(), blendMode: 'multiply' });
+    countReads(t.doc, 100);
+    expect([...isolatingContainers(t.doc)].sort()).toEqual(['a', 'b']);
+  });
+
+  it(
+    'finishes drawScene on a cycle',
+    () => {
+      const t = cycle();
+      countReads(t.doc, maxFrameWork + 1000);
+      expect(drawScene(new CountingBackend(), t.doc, PAGE, FRAME).complete).toBe(false);
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
 });
