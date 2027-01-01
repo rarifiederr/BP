@@ -10,16 +10,26 @@ export function blends(node: Node): boolean {
 const cache = new WeakMap<BpDocument, ReadonlySet<NodeId>>();
 const NONE: ReadonlySet<NodeId> = new Set();
 
-function visit(doc: BpDocument, id: NodeId, out: Set<NodeId>, depth: number): boolean {
+/**
+ * Whether the subtree of `id` blends. `seen` holds that answer per node, so a node is walked once even in an
+ * unvalidated document with shared children (#287). A node still being walked answers `true`, so a cycle counts
+ * as blending: an extra layer is safer than a missing one.
+ */
+function visit(doc: BpDocument, id: NodeId, out: Set<NodeId>, seen: Map<NodeId, boolean>, depth: number): boolean {
+  const known = seen.get(id);
+  if (known !== undefined) {
+    return known;
+  }
   const node = doc.nodes[id];
   if (node === undefined || depth > MAX_DEPTH) {
     return false;
   }
+  seen.set(id, true);
   let below = false;
   if ('children' in node) {
     for (const child of node.children) {
       // Visit every child: a short-circuit would leave later subtrees out of the set.
-      if (visit(doc, child, out, depth + 1)) {
+      if (visit(doc, child, out, seen, depth + 1)) {
         below = true;
       }
     }
@@ -27,7 +37,9 @@ function visit(doc: BpDocument, id: NodeId, out: Set<NodeId>, depth: number): bo
   if (below && node.blendMode === 'normal' && 'children' in node) {
     out.add(id);
   }
-  return below || blends(node);
+  const result = below || blends(node);
+  seen.set(id, result);
+  return result;
 }
 
 /**
@@ -57,9 +69,10 @@ function compute(doc: BpDocument): ReadonlySet<NodeId> {
     return NONE;
   }
   const out = new Set<NodeId>();
+  const seen = new Map<NodeId, boolean>();
   for (const page of doc.pages) {
     for (const child of page.children) {
-      visit(doc, child, out, 0);
+      visit(doc, child, out, seen, 0);
     }
   }
   return out;
