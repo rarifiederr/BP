@@ -2,7 +2,7 @@
 import { createDocument, type BpDocument } from '@bp/model';
 import type { CanvasKit, Renderer, RendererOptions } from '@bp/render';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { createRef } from 'react';
+import { createRef, Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CanvasView, CONTEXT_RESTORE_TIMEOUT_MS, type CanvasHandle } from './CanvasView';
 
@@ -28,6 +28,8 @@ function fakeRenderer() {
     hitTestDocument: vi.fn<(point: { x: number; y: number }) => unknown>(() => null),
     overlayLayout: { selection: null as { box: { x: number; y: number }[] } | null },
     backendKind: 'software',
+    lastFrame: null as { complete: boolean; nodeVisits: number } | null,
+    readPixel: vi.fn(() => null),
   };
 }
 
@@ -369,6 +371,105 @@ describe('CanvasView chrome font', () => {
     resolveFont(FONT);
     await settle();
     expect(created[0]?.renderer.setChromeFont).not.toHaveBeenCalled();
+  });
+});
+
+describe('CanvasView incomplete-frame notice', () => {
+  const TEXT = 'Some content isn’t shown. This document is too large to draw completely.';
+
+  async function mount() {
+    const { created, createRenderer } = harness();
+    const commits = vi.fn();
+    const loaded = Promise.resolve(KIT);
+    render(
+      <Profiler id="canvas" onRender={commits}>
+        <CanvasView load={() => loaded} createRenderer={createRenderer} />
+      </Profiler>,
+    );
+    await settle();
+    const frame = (complete: boolean, index = 0) => {
+      const { renderer, options } = created[index]!;
+      renderer.lastFrame = { complete, nodeVisits: 1 };
+      act(() => options.onFrame?.(renderer as unknown as Renderer));
+    };
+    return { created, createRenderer, commits, frame };
+  }
+
+  it('has an empty polite live region and no notice while frames are complete', async () => {
+    const { commits, frame } = await mount();
+    const region = screen.getByTestId('canvas-notice');
+    expect(region.getAttribute('role')).toBe('status');
+    expect(region.getAttribute('aria-live')).toBe('polite');
+    commits.mockClear();
+    frame(true);
+    frame(true);
+    expect(region.textContent).toBe('');
+    expect(commits).not.toHaveBeenCalled();
+  });
+
+  it('shows the notice for an incomplete frame and removes it after a complete one', async () => {
+    const { frame } = await mount();
+    const region = screen.getByTestId('canvas-notice');
+    frame(false);
+    expect(screen.getByTestId('canvas-notice-message').textContent).toBe(TEXT);
+    expect(region.contains(screen.getByTestId('canvas-notice-message'))).toBe(true);
+    // Nothing to focus.
+    expect(region.querySelector('button, a, input, [tabindex]')).toBeNull();
+    frame(true);
+    expect(screen.queryByTestId('canvas-notice-message')).toBeNull();
+    expect(screen.getByTestId('canvas-notice')).toBe(region);
+  });
+
+  it('neither re-renders nor re-announces on repeated incomplete frames', async () => {
+    const { commits, frame } = await mount();
+    const region = screen.getByTestId('canvas-notice');
+    commits.mockClear();
+    frame(false);
+    expect(commits).toHaveBeenCalledOnce();
+    const message = screen.getByTestId('canvas-notice-message');
+    const changes = new MutationObserver(() => {});
+    changes.observe(region, { subtree: true, childList: true, characterData: true, attributes: true });
+    commits.mockClear();
+    frame(false);
+    frame(false);
+    frame(false);
+    expect(commits).not.toHaveBeenCalled();
+    expect(changes.takeRecords()).toEqual([]);
+    expect(screen.getByTestId('canvas-notice-message')).toBe(message);
+    // The next change from complete to incomplete announces it again.
+    frame(true);
+    frame(false);
+    expect(changes.takeRecords().flatMap((r) => [...r.addedNodes])).toHaveLength(1);
+    changes.disconnect();
+  });
+
+  it('keeps the notice through a canvas rebuild until the new renderer draws a complete frame', async () => {
+    vi.useFakeTimers();
+    const { created, frame } = await mount();
+    frame(false);
+    act(() => created[0]?.options.onContextLost?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONTEXT_RESTORE_TIMEOUT_MS + 10);
+    });
+    expect(created).toHaveLength(2);
+    expect(screen.getByTestId('canvas-notice-message')).toBeTruthy();
+    frame(true, 1);
+    expect(screen.queryByTestId('canvas-notice-message')).toBeNull();
+  });
+
+  it('hides the notice when the canvas goes into the error state', async () => {
+    vi.useFakeTimers();
+    const { createRenderer, frame } = await mount();
+    frame(false);
+    createRenderer.mockImplementationOnce(() => {
+      throw new Error('no surface');
+    });
+    act(() => createRenderer.mock.calls[0]?.[2].onContextLost?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONTEXT_RESTORE_TIMEOUT_MS + 10);
+    });
+    expect(screen.getByTestId('canvas-error')).toBeTruthy();
+    expect(screen.queryByTestId('canvas-notice-message')).toBeNull();
   });
 });
 
