@@ -23,25 +23,34 @@ const IDENTITY_M: Matrix = [1, 0, 0, 1, 0, 0];
  *   when the step clips, and 1 for a group's mask shape), plus 1 per {@link commandsPerWorkUnit} path commands in that
  *   shape. A dashed stroke adds 1 per {@link commandsPerWorkUnit} dashes (see `dashWork`). An artboard costs 1 per
  *   fill.
- * - {@link effectWork} for each filter layer and each background blur.
+ * - {@link effectWork} for each filter layer. A background blur costs {@link effectWork} plus one draw of the
+ *   node's shape (counted as above).
  */
 export const maxFrameWork = 2_000_000;
 
 /**
  * Path commands, or dashes, that add one unit of work to one draw or clip. Measured on the CanvasKit CPU backend
  * (Security review of #294): a 10 x 10 rect fill, about one unit, takes 0.015 ms, and a 1,000-command path 1.0 to
- * 1.3 ms to fill and 1.2 to 18 ms to stroke, so one unit is about 10 to 16 commands. This is the cautious end.
+ * 1.3 ms to fill and 1.2 to 18 ms to stroke, so for fills one unit is about 10 to 16 commands, and this is the
+ * cautious end. Strokes can cost several times more.
  */
 const commandsPerWorkUnit = 10;
 
 /** Above about this many dashes in one draw Skia gives up on the dashing, so no draw is charged for more. */
 const maxDashesPerDraw = 1_000_000;
 
-/** The work of a filter layer or a background blur, on top of the draws inside it. */
+/** The work of a filter layer or a background blur, on top of its draws (for a blur, the clip to the node's shape). */
 const effectWork = 10;
 
 /** The most placeholders one frame draws for skipped content (#281). */
 export const maxFramePlaceholders = 64;
+
+/**
+ * The most skipped siblings one child list is searched for placeholders (#287). The search runs after the budget is
+ * gone, once per level still open, and in an unvalidated document with a cycle the same long list can be open at
+ * every level. A box further along a cut-off list gets no placeholder; the frame is still reported incomplete.
+ */
+export const maxSkippedSiblingScan = 10_000;
 
 export interface DrawSceneOptions {
   /** Overrides {@link maxFrameWork}. */
@@ -450,16 +459,23 @@ function markSkipped(ctx: Ctx, box: Rect, world: Matrix): void {
   }
 }
 
-/** Placeholders for the skipped siblings `ids[from..]` that have their own box, so whole artboards don't vanish. */
+/**
+ * Placeholders for the skipped siblings `ids[from..]` that have their own box, so whole artboards don't vanish.
+ * Looks at no more than {@link maxSkippedSiblingScan} of them.
+ */
 function markSkippedSiblings(ctx: Ctx, ids: readonly NodeId[], from: number, parentWorld: Matrix): void {
-  for (let i = from; i < ids.length && ctx.placeholders < maxFramePlaceholders; i += 1) {
+  const end = Math.min(ids.length, from + maxSkippedSiblingScan);
+  for (let i = from; i < end && ctx.placeholders < maxFramePlaceholders; i += 1) {
     const node = getNode(ctx.doc, ids[i] as NodeId);
     if (node === undefined || !node.visible || !(node.opacity > 0)) {
       continue;
     }
     const box = ownBox(node);
+    if (box === null) {
+      continue;
+    }
     const world = multiply(parentWorld, node.transform);
-    if (box === null || !isRenderableMatrix(world)) {
+    if (!isRenderableMatrix(world)) {
       continue;
     }
     ctx.backend.save();
