@@ -362,21 +362,22 @@ describe('frame work weighting', () => {
     return { backend, result };
   }
 
-  it(
-    'bounds the path commands of a valid 100 x 100 grid of one huge path with 100 fills',
-    () => {
+  it.each([1, 100])(
+    'bounds the path commands of a valid 100 x 100 grid of one huge path with %i fills',
+    (count) => {
       const t = makeDoc();
       const props = { columns: 100, rows: 100, width: 1000, height: 800, colGap: 0, rowGap: 0 };
       t.add('repeatGrid', 'grid', { ...props, children: ['p'] });
-      t.add('path', 'p', { d: pathData(DOCUMENT_LIMITS.maxPathDataLength), fills: fills(100), strokes: [] });
+      t.add('path', 'p', { d: pathData(DOCUMENT_LIMITS.maxPathDataLength), fills: fills(count), strokes: [] });
       t.doc.pages[0]?.children.pop();
       expect(validateDocument(t.doc)).toMatchObject({ ok: true });
       const { backend, result } = draw(t);
       expect(result.complete).toBe(false);
       expect(result.work).toBeLessThanOrEqual(maxFrameWork);
-      expect(backend.rasterized).toBeGreaterThan(0);
-      // Each unit pays for at most 1,000 commands. Counting visits alone allowed 10^6 draws of 349,000 commands.
-      expect(backend.commands).toBeLessThanOrEqual(maxFrameWork * 1000);
+      // Each unit pays for at most 10 commands. Counting visits alone allowed 10^4 x `count` draws of 349,000.
+      expect(backend.commands).toBeLessThanOrEqual(maxFrameWork * 10);
+      // One cell with 100 fills is over the budget by itself.
+      expect(backend.rasterized > 0).toBe(count === 1);
       expect(backend.marks).toBe(1);
     },
     SLOW_TEST_TIMEOUT_MS,
@@ -408,11 +409,60 @@ describe('frame work weighting', () => {
     expect(draw(t).result).toEqual({ complete: true, work: 2 });
   });
 
-  it('charges a path one unit more per 1,000 commands, for each draw', () => {
+  it('charges a path one unit more per 10 commands, for each draw', () => {
     const t = makeDoc();
-    // `M`, 2,000 `L`s and `Z`: 2,002 commands.
-    t.add('path', 'p', { d: pathData(12_007), fills: fills(2), strokes: [] });
+    // `M`, 20 `L`s and `Z`: 22 commands.
+    t.add('path', 'p', { d: pathData(127), fills: fills(2), strokes: [] });
     expect(draw(t).result).toEqual({ complete: true, work: 1 + 2 * 3 });
+  });
+
+  const dashed = (count: number, dash: number[]) =>
+    strokes(count).map((s) => ({ ...s, align: 'center' as const, dash }));
+
+  it.each([
+    ['two entries', [1 / 256, 1 / 256]],
+    ['64 entries', Array.from({ length: 64 }, () => 1 / 256)],
+  ])('charges a dashed stroke one unit more per 10 dashes (%s)', (_name, dash) => {
+    const t = makeDoc();
+    // A perimeter of 40 and a dash every 1/128: 5,120 dashes.
+    t.add('rectangle', 'r', { width: 10, height: 10, fills: [], strokes: dashed(1, dash) });
+    expect(draw(t).result).toEqual({ complete: true, work: 1 + 1 + 512 });
+  });
+
+  it('cuts off a valid 100 x 100 grid of a small rect with 100 finely dashed strokes', () => {
+    const t = makeDoc();
+    const props = { columns: 100, rows: 100, width: 1000, height: 800, colGap: 0, rowGap: 0 };
+    const template = { width: 10, height: 10, fills: [], strokes: dashed(100, [1 / 256, 1 / 256]) };
+    addGrid(t, 'g', ['rectangle', 'r', template], props);
+    expect(validateDocument(t.doc)).toMatchObject({ ok: true });
+    const { backend, result } = draw(t);
+    expect(result.complete).toBe(false);
+    expect(result.work).toBeLessThanOrEqual(maxFrameWork);
+    expect(backend.drawn).toBeGreaterThan(0);
+    expect(backend.drawn * 5_120).toBeLessThanOrEqual(maxFrameWork * 10);
+  });
+
+  it('charges nothing extra for dashes so fine that the stroke is drawn solid', () => {
+    const t = makeDoc();
+    t.add('rectangle', 'r', { width: 10, height: 10, fills: [], strokes: dashed(1, [2e-5, 2e-5]) });
+    expect(draw(t).result).toEqual({ complete: true, work: 2 });
+  });
+
+  it('charges dashes by the length of a path, not by its box, up to a million dashes', () => {
+    const t = makeDoc();
+    // 2,002 commands going to and fro inside an 8 x 8 box: few dashes around the box, millions along the path.
+    t.add('path', 'p', { d: pathData(12_007), fills: [], strokes: dashed(1, [1 / 256, 1 / 256]) });
+    expect(draw(t).result).toEqual({ complete: true, work: 1 + 201 + 100_000 });
+  });
+
+  it('refuses rather than passes a cost or a limit that is not a number', () => {
+    const t = makeDoc();
+    t.add('rectangle', 'r', rect());
+    expect(draw(t, { maxWork: NaN }).result).toEqual({ complete: false, work: 0 });
+    // Not a valid document: an artboard whose fills have no length.
+    const bad = makeDoc();
+    bad.add('artboard', 'ab', { width: 50, height: 50, fills: {} as never });
+    expect(draw(bad).result).toEqual({ complete: false, work: 1 });
   });
 
   it('charges an artboard its fills', () => {
@@ -443,6 +493,44 @@ describe('frame work weighting', () => {
     const { backend, result } = draw(t, { maxWork: 10_000 });
     expect(result.complete).toBe(false);
     expect(backend.rasterized).toBeGreaterThan(0);
-    expect(backend.commands).toBeLessThanOrEqual(10_000 * 1000);
+    expect(backend.commands).toBeLessThanOrEqual(10_000 * 10);
+  });
+
+  it('refuses everything after the first refusal, even a later node that would fit', () => {
+    const t = makeDoc();
+    t.add('group', 'g');
+    t.add('rectangle', 'big', { width: 10, height: 10, fills: fills(5) }, 'g');
+    t.add('rectangle', 'cheap', rect());
+    // The group, then `big` (1 + 5) doesn't fit; `cheap` (2) would.
+    const short = draw(t, { maxWork: 4 });
+    expect(short.result).toEqual({ complete: false, work: 2 });
+    expect(short.backend.drawn).toBe(0);
+  });
+
+  it('charges 10 for the filter layer of each kind of container', () => {
+    const effects = [{ type: 'objectBlur' as const, visible: true, amount: 4 }];
+    for (const [type, props] of [
+      ['artboard', { width: 50, height: 50, fills: [] }],
+      ['scrollGroup', { viewport: { x: 0, y: 0, width: 50, height: 50 } }],
+    ] as const) {
+      const t = makeDoc();
+      t.add(type, 'c', { ...props, effects });
+      expect(draw(t).result).toEqual({ complete: true, work: 11 });
+      expect(draw(t, { maxWork: 10 }).result.complete).toBe(false);
+    }
+    const t = makeDoc();
+    const props = { columns: 1, rows: 1, width: 100, height: 100, colGap: 0, rowGap: 0 };
+    addGrid(t, 'g', ['rectangle', 'r', rect(10)], { ...props, effects });
+    // The grid and its filter, then the cell's visit and fill.
+    expect(draw(t).result).toEqual({ complete: true, work: 13 });
+  });
+
+  it('charges the background blur of a leaf that also needs a layer', () => {
+    const glass = { type: 'backgroundBlur' as const, visible: true, amount: 4, brightness: 0, opacity: 1 };
+    const blur = { type: 'objectBlur' as const, visible: true, amount: 4 };
+    const t = makeDoc();
+    t.add('rectangle', 'r', { ...rect(10), effects: [blur, glass] });
+    // Visit, fill, filter layer, and the background blur with the clip of its shape.
+    expect(draw(t).result).toEqual({ complete: true, work: 1 + 1 + 10 + 11 });
   });
 });

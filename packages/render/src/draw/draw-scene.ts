@@ -21,13 +21,21 @@ const IDENTITY_M: Matrix = [1, 0, 0, 1, 0, 0];
  *   (500,000) visits.
  * - For what a node that is not culled then draws: 1 per path draw or clip (1 for each of a leaf's paint steps, 1 more
  *   when the step clips, and 1 for a group's mask shape), plus 1 per {@link commandsPerWorkUnit} path commands in that
- *   shape. An artboard costs 1 per fill.
+ *   shape. A dashed stroke adds 1 per {@link commandsPerWorkUnit} dashes (see `dashWork`). An artboard costs 1 per
+ *   fill.
  * - {@link effectWork} for each filter layer and each background blur.
  */
 export const maxFrameWork = 2_000_000;
 
-/** Path commands that add one unit of work to one draw or clip of a path. */
-const commandsPerWorkUnit = 1_000;
+/**
+ * Path commands, or dashes, that add one unit of work to one draw or clip. Measured on the CanvasKit CPU backend
+ * (Security review of #294): a 10 x 10 rect fill, about one unit, takes 0.015 ms, and a 1,000-command path 1.0 to
+ * 1.3 ms to fill and 1.2 to 18 ms to stroke, so one unit is about 10 to 16 commands. This is the cautious end.
+ */
+const commandsPerWorkUnit = 10;
+
+/** Above about this many dashes in one draw Skia gives up on the dashing, so no draw is charged for more. */
+const maxDashesPerDraw = 1_000_000;
 
 /** The work of a filter layer or a background blur, on top of the draws inside it. */
 const effectWork = 10;
@@ -107,7 +115,8 @@ function refuse(ctx: Ctx): boolean {
 
 /** Takes `cost` units from the budget, before the work is done. `false` (and nothing taken) when they don't fit. */
 function charge(ctx: Ctx, cost: number): boolean {
-  if (ctx.work + cost > ctx.maxWork) {
+  // Written so that a NaN cost or limit refuses: `work` must never become NaN, which would pass every later check.
+  if (!(ctx.work + cost <= ctx.maxWork)) {
     return refuse(ctx);
   }
   ctx.work += cost;
@@ -117,6 +126,62 @@ function charge(ctx: Ctx, cost: number): boolean {
 /** The work of one draw or clip of `shape`: its whole path is rasterized each time. */
 function shapeWork(shape: ShapeSpec): number {
   return 1 + (shape.kind === 'path' ? Math.floor(shape.commands.length / commandsPerWorkUnit) : 0);
+}
+
+const lengths = new WeakMap<ShapeSpec, number>();
+
+/** No less than the length of `shape`'s outline: the perimeter of a rect or oval's box, a path's control polygon. */
+function lengthBound(shape: ShapeSpec): number {
+  if (shape.kind !== 'path') {
+    return 2 * (shape.width + shape.height);
+  }
+  let length = lengths.get(shape);
+  if (length === undefined) {
+    length = 0;
+    let x = 0;
+    let y = 0;
+    let startX = 0;
+    let startY = 0;
+    const to = (nextX: number, nextY: number): void => {
+      length = (length as number) + Math.hypot(nextX - x, nextY - y);
+      x = nextX;
+      y = nextY;
+    };
+    for (const c of shape.commands) {
+      if (c.type === 'Z') {
+        to(startX, startY);
+        continue;
+      }
+      if (c.type === 'M') {
+        x = startX = c.x;
+        y = startY = c.y;
+        continue;
+      }
+      if (c.type === 'C') {
+        to(c.x1, c.y1);
+        to(c.x2, c.y2);
+      } else if (c.type === 'Q') {
+        to(c.x1, c.y1);
+      }
+      to(c.x, c.y);
+    }
+    lengths.set(shape, length);
+  }
+  return length;
+}
+
+/**
+ * The extra work of a dashed stroke: every dash is its own piece of geometry. The pattern (even length, as
+ * `strokeSpec` makes it) repeats along the outline, with one dash per pair of entries.
+ */
+function dashWork(step: Step): number {
+  const dash = step.paint.stroke?.dash;
+  if (dash === undefined || dash.length === 0) {
+    return 0;
+  }
+  const period = dash.reduce((sum, d) => sum + d, 0);
+  const dashes = (lengthBound(step.shape) / period) * (dash.length / 2);
+  return Math.floor(Math.min(maxDashesPerDraw, dashes) / commandsPerWorkUnit);
 }
 
 /** The work of a container's filter layer. */
@@ -249,7 +314,11 @@ function buildPlan(node: Node, g: LeafGeometry): LeafPlan {
 }
 
 function stepsWork(steps: readonly Step[]): number {
-  return steps.reduce((sum, step) => sum + shapeWork(step.shape) * (step.clip === undefined ? 1 : 2), 0);
+  // The clip of an inside or outside stroke rasterizes the shape again, without the dashes.
+  return steps.reduce(
+    (sum, step) => sum + shapeWork(step.shape) * (step.clip === undefined ? 1 : 2) + dashWork(step),
+    0,
+  );
 }
 
 /** `false` when the leaf doesn't fit in the budget. */
