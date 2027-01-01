@@ -8,14 +8,14 @@ import { hooks } from './support/hooks';
 import { idle, open, pageErrors, setViewport } from './support/page';
 import { downloads } from './support/pickers';
 
-// The canvas notice for a frame that ran out of its node-visit budget (issue #286). The documents are generated, opened
+// The canvas notice for a frame that ran out of its work budget (issues #286, #287). The documents are generated, opened
 // through File > Open, and drawn against the app's real budget.
 
 const TEXT = 'Some content isn’t shown. This document is too large to draw completely.';
 
 /**
- * A 100 x 100 repeat grid of a group of 201 rectangles, all but one hidden: 10,000 cells of 202 nodes each is more than
- * the 2,000,000 node visits a frame may make, while only one small rectangle per cell is painted.
+ * A 100 x 100 repeat grid of a group of 201 rectangles, all but one hidden: 10,000 cells of 202 nodes each, at 1 unit a
+ * visit, is more than the 2,000,000 units of work a frame may do, while only one small rectangle per cell is painted.
  */
 function overBudgetDoc(): BpDocument {
   const ids = Array.from({ length: 201 }, (_, i) => `r${i}`);
