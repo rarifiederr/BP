@@ -1,5 +1,5 @@
 import type { BlendMode, BpDocument, Id, Matrix, Node, NodeId } from '@bp/model';
-import { boundsInSpace, geometryBox, getNode, repeatGridLayout } from '../geometry/bounds';
+import { boundsInSpace, geometryBox, getNode, repeatGridLayout, type RepeatGridLayout } from '../geometry/bounds';
 import { invert, isRenderableMatrix, multiply, transformRect, translate, type Rect } from '../matrix';
 import { deviceMatrix, screenToDocument } from '../viewport';
 import type { DrawBackend, FrameInfo, LayerSpec, PaintSpec, ShapeSpec } from './backend';
@@ -7,10 +7,32 @@ import { effectsFor, growRect, isZeroOutset } from './effects';
 import { leafGeometry, type LeafGeometry } from './geometry';
 import { isolatingContainers } from './isolation';
 import { fillSpec, parseColor, strokeSpec } from './paint';
-import { PASTEBOARD_COLOR } from './theme';
+import { PASTEBOARD_COLOR, SKIPPED_CONTENT_COLOR } from './theme';
 
 const MAX_DEPTH = 256;
 const IDENTITY_M: Matrix = [1, 0, 0, 1, 0, 0];
+
+/**
+ * The most node visits one frame makes (#281). The validator caps nodes and cells per grid chain, but not their
+ * product per frame. A visit is one request to draw a node: a child of the page or of a container, or a repeat-grid
+ * cell's template, whether or not it ends up drawing anything. A document without repeat grids has at most
+ * `maxNodes` (500,000) of them.
+ */
+export const maxFrameNodeVisits = 2_000_000;
+
+/** The most placeholders one frame draws for skipped content (#281). */
+export const maxFramePlaceholders = 64;
+
+export interface DrawSceneOptions {
+  /** Overrides {@link maxFrameNodeVisits}. */
+  readonly maxNodeVisits?: number;
+}
+
+export interface FrameResult {
+  /** `false` when the node-visit budget ran out and part of the page was not drawn. */
+  readonly complete: boolean;
+  readonly nodeVisits: number;
+}
 
 interface Ctx {
   readonly backend: DrawBackend;
@@ -19,6 +41,19 @@ interface Ctx {
   readonly visible: Rect;
   /** Containers with `normal` blend that must open a layer because a descendant blends (ADR 0006 §3). */
   readonly isolating: ReadonlySet<NodeId>;
+  readonly zoom: number;
+  readonly maxVisits: number;
+  visits: number;
+  /** A node was refused for lack of budget. */
+  incomplete: boolean;
+  /** Something was skipped that no enclosing placeholder marks yet. */
+  unmarked: boolean;
+  placeholders: number;
+  // Work that costs more than one node (it walks a subtree or a child list), done once per frame however often the
+  // node is visited, so that the visit budget bounds the frame.
+  readonly layouts: Map<Node, RepeatGridLayout | null>;
+  readonly splits: Map<Node, MaskSplit>;
+  readonly maskBoxes: Map<Node, Rect>;
 }
 
 /** Whether the axis-aligned box of `local` mapped through `world` misses the visible area (no allocation). */
@@ -45,8 +80,23 @@ function culled(ctx: Ctx, world: Matrix, local: Rect): boolean {
   );
 }
 
+interface MaskSplit {
+  readonly mask: NodeId | undefined;
+  readonly rest: readonly NodeId[];
+}
+
+/** The value for `key`, computed on the first request of the frame. */
+function once<K, V>(cache: Map<K, V>, key: K, compute: () => V): V {
+  let value = cache.get(key);
+  if (value === undefined) {
+    value = compute();
+    cache.set(key, value);
+  }
+  return value;
+}
+
 /** The mask child and the remaining children of a group, or no mask (same rule as hit testing). */
-function splitMask(node: Node): { mask: NodeId | undefined; rest: readonly NodeId[] } {
+function splitMask(node: Node): MaskSplit {
   if (node.type === 'group' && node.maskId !== undefined && node.children.includes(node.maskId)) {
     return { mask: node.maskId, rest: node.children.filter((c) => c !== node.maskId) };
   }
@@ -206,7 +256,7 @@ function clipToMask(ctx: Ctx, mask: Node): void {
     return;
   }
   if ('children' in mask) {
-    ctx.backend.clipRect(boundsInSpace(ctx.doc, mask, IDENTITY_M) ?? EMPTY_RECT);
+    ctx.backend.clipRect(once(ctx.maskBoxes, mask, () => boundsInSpace(ctx.doc, mask, IDENTITY_M) ?? EMPTY_RECT));
     return;
   }
   switch (mask.type) {
@@ -214,16 +264,95 @@ function clipToMask(ctx: Ctx, mask: Node): void {
     case 'image':
     case 'video':
     case 'lottie':
-      ctx.backend.clipRect(geometryBox(ctx.doc, mask.id) ?? EMPTY_RECT);
+      ctx.backend.clipRect(once(ctx.maskBoxes, mask, () => geometryBox(ctx.doc, mask.id) ?? EMPTY_RECT));
       return;
     default:
       ctx.backend.clipRect(EMPTY_RECT);
   }
 }
 
+/** The box of a container that has one without walking its subtree, in its local space. */
+function ownBox(node: Node): Rect | null {
+  switch (node.type) {
+    case 'artboard':
+    case 'repeatGrid':
+      return { x: 0, y: 0, width: node.width, height: node.height };
+    case 'scrollGroup':
+      return node.viewport;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Marks skipped content: the outline and diagonals of `box`, in the current local space (`world`), 2 screen px wide
+ * (a clip on the box leaves the inner half). At most {@link maxFramePlaceholders} per frame.
+ */
+function drawPlaceholder(ctx: Ctx, box: Rect, world: Matrix): void {
+  const scale = Math.sqrt(Math.abs(world[0] * world[3] - world[1] * world[2])) * ctx.zoom;
+  if (ctx.placeholders >= maxFramePlaceholders || !(scale > 0) || culled(ctx, world, box)) {
+    return;
+  }
+  ctx.placeholders += 1;
+  const { x, y } = box;
+  const r = x + box.width;
+  const b = y + box.height;
+  const shape: ShapeSpec = {
+    kind: 'path',
+    key: {},
+    commands: [
+      { type: 'M', x, y },
+      { type: 'L', x: r, y },
+      { type: 'L', x: r, y: b },
+      { type: 'L', x, y: b },
+      { type: 'Z' },
+      { type: 'L', x: r, y: b },
+      { type: 'M', x: r, y },
+      { type: 'L', x, y: b },
+    ],
+    fillRule: 'nonzero',
+  };
+  ctx.backend.drawShape(shape, {
+    style: 'stroke',
+    shader: { type: 'solid', color: parseColor(SKIPPED_CONTENT_COLOR) },
+    opacity: 1,
+    stroke: { width: 2 / scale, cap: 'butt', join: 'miter', miterLimit: 4, dash: [], dashOffset: 0 },
+  });
+}
+
+/** Run by a boxed container after its content: one placeholder over it if part of that content was skipped. */
+function markSkipped(ctx: Ctx, box: Rect, world: Matrix): void {
+  if (ctx.unmarked) {
+    ctx.unmarked = false;
+    drawPlaceholder(ctx, box, world);
+  }
+}
+
+/** Placeholders for the skipped siblings `ids[from..]` that have their own box, so whole artboards don't vanish. */
+function markSkippedSiblings(ctx: Ctx, ids: readonly NodeId[], from: number, parentWorld: Matrix): void {
+  for (let i = from; i < ids.length && ctx.placeholders < maxFramePlaceholders; i += 1) {
+    const node = getNode(ctx.doc, ids[i] as NodeId);
+    if (node === undefined || !node.visible || !(node.opacity > 0)) {
+      continue;
+    }
+    const box = ownBox(node);
+    const world = multiply(parentWorld, node.transform);
+    if (box === null || !isRenderableMatrix(world)) {
+      continue;
+    }
+    ctx.backend.save();
+    ctx.backend.concat(node.transform);
+    drawPlaceholder(ctx, box, world);
+    ctx.backend.restore();
+  }
+}
+
 function drawChildren(ctx: Ctx, ids: readonly NodeId[], world: Matrix, depth: number): void {
-  for (const id of ids) {
-    drawNode(ctx, id, world, depth);
+  for (let i = 0; i < ids.length; i += 1) {
+    if (!drawNode(ctx, ids[i] as NodeId, world, depth)) {
+      markSkippedSiblings(ctx, ids, i, world);
+      return;
+    }
   }
 }
 
@@ -270,7 +399,7 @@ function inContainer(ctx: Ctx, node: Node, contentBox: Rect | null, body: () => 
 }
 
 function drawGroup(ctx: Ctx, node: Node, world: Matrix, depth: number): void {
-  const { mask, rest } = splitMask(node);
+  const { mask, rest } = once(ctx.splits, node, () => splitMask(node));
   inContainer(ctx, node, null, () => {
     if (mask !== undefined) {
       const maskNode = getNode(ctx.doc, mask);
@@ -311,6 +440,7 @@ function drawArtboard(
       ctx.backend.clipRect(box);
     }
     drawChildren(ctx, node.children, world, depth + 1);
+    markSkipped(ctx, box, world);
   });
 }
 
@@ -328,6 +458,7 @@ function drawScrollGroup(
   inContainer(ctx, node, v, () => {
     ctx.backend.clipRect(v);
     drawChildren(ctx, node.children, world, depth + 1);
+    markSkipped(ctx, v, world);
   });
 }
 
@@ -360,7 +491,7 @@ function drawRepeatGrid(
 ): void {
   const box = { x: 0, y: 0, width: node.width, height: node.height };
   const templateId = node.children[0];
-  const layout = repeatGridLayout(ctx.doc, node);
+  const layout = once(ctx.layouts, node, () => repeatGridLayout(ctx.doc, node));
   const inverse = invert(world);
   if (
     templateId === undefined ||
@@ -384,63 +515,102 @@ function drawRepeatGrid(
   const [r0, r1] = cellRange(local.y, local.y + local.height, layout.y, layout.cellHeight, layout.pitchY, node.rows);
   inContainer(ctx, node, box, () => {
     ctx.backend.clipRect(box);
-    for (let row = r0; row <= r1; row += 1) {
-      for (let col = c0; col <= c1; col += 1) {
-        const shift = translate(col * layout.pitchX, row * layout.pitchY);
-        ctx.backend.save();
-        ctx.backend.concat(shift);
-        drawNode(ctx, templateId, multiply(world, shift), depth + 1);
-        ctx.backend.restore();
-      }
-    }
+    drawCells(ctx, templateId, layout, c0, c1, r0, r1, world, depth);
+    markSkipped(ctx, box, world);
   });
 }
 
-function drawNode(ctx: Ctx, id: NodeId, parentWorld: Matrix, depth: number): void {
+/** The cells in range in row-major order, until the visit budget runs out. */
+function drawCells(
+  ctx: Ctx,
+  templateId: NodeId,
+  layout: RepeatGridLayout,
+  c0: number,
+  c1: number,
+  r0: number,
+  r1: number,
+  world: Matrix,
+  depth: number,
+): void {
+  // Without this an empty column range would still loop over every row, visiting nothing.
+  if (!(c0 <= c1)) {
+    return;
+  }
+  for (let row = r0; row <= r1; row += 1) {
+    for (let col = c0; col <= c1; col += 1) {
+      const shift = translate(col * layout.pitchX, row * layout.pitchY);
+      ctx.backend.save();
+      ctx.backend.concat(shift);
+      const drawn = drawNode(ctx, templateId, multiply(world, shift), depth + 1);
+      ctx.backend.restore();
+      if (!drawn) {
+        return;
+      }
+    }
+  }
+}
+
+/** Draws a node and its subtree. `false` when the frame's visit budget is used up, so the caller stops. */
+function drawNode(ctx: Ctx, id: NodeId, parentWorld: Matrix, depth: number): boolean {
+  if (ctx.visits >= ctx.maxVisits) {
+    ctx.incomplete = true;
+    ctx.unmarked = true;
+    return false;
+  }
+  ctx.visits += 1;
   const node = getNode(ctx.doc, id);
   if (node === undefined || !node.visible || depth > MAX_DEPTH || !(node.opacity > 0)) {
-    return;
+    return true;
   }
   const world = multiply(parentWorld, node.transform);
   // Singular, or so large after nesting that the backend's float32 math would overflow: not drawn.
   if (!isRenderableMatrix(world)) {
-    return;
+    return true;
   }
   switch (node.type) {
     case 'group':
     case 'symbolMaster':
     case 'symbolInstance':
       drawGroup(ctx, node, world, depth);
-      return;
+      break;
     case 'artboard':
       drawArtboard(ctx, node, parentWorld, world, depth);
-      return;
+      break;
     case 'scrollGroup':
       drawScrollGroup(ctx, node, parentWorld, world, depth);
-      return;
+      break;
     case 'repeatGrid':
       drawRepeatGrid(ctx, node, parentWorld, world, depth);
-      return;
+      break;
     case 'booleanGroup':
     case 'text':
     case 'image':
     case 'video':
     case 'lottie':
-      return;
+      break;
     default:
       drawLeaf(ctx, node, parentWorld, world);
   }
+  return true;
 }
 
 /**
  * Draws one frame of a page: pasteboard, then the nodes bottom first. `doc` may be `null` (just the pasteboard).
- * See ADR 0005 §3 for the walk and ADR 0006 for effects and blend modes.
+ * See ADR 0005 §3 for the walk and ADR 0006 for effects and blend modes. The work is capped at
+ * {@link maxFrameNodeVisits}: past it the rest is skipped, marked with placeholders where that is cheap, and the
+ * result says the frame is incomplete.
  */
-export function drawScene(backend: DrawBackend, doc: BpDocument | null, pageId: Id, frame: FrameInfo): void {
+export function drawScene(
+  backend: DrawBackend,
+  doc: BpDocument | null,
+  pageId: Id,
+  frame: FrameInfo,
+  options: DrawSceneOptions = {},
+): FrameResult {
   backend.clear(parseColor(PASTEBOARD_COLOR));
   const page = doc?.pages.find((p) => p.id === pageId);
   if (doc === null || page === undefined) {
-    return;
+    return { complete: true, nodeVisits: 0 };
   }
   const topLeft = screenToDocument(frame.viewport, { x: 0, y: 0 });
   const bottomRight = screenToDocument(frame.viewport, { x: frame.cssWidth, y: frame.cssHeight });
@@ -453,6 +623,22 @@ export function drawScene(backend: DrawBackend, doc: BpDocument | null, pageId: 
   };
   backend.save();
   backend.concat(deviceMatrix(frame.viewport, frame.dpr));
-  drawChildren({ backend, doc, visible, isolating: isolatingContainers(doc) }, page.children, IDENTITY_M, 0);
+  const ctx: Ctx = {
+    backend,
+    doc,
+    visible,
+    isolating: isolatingContainers(doc),
+    zoom: frame.viewport.zoom,
+    maxVisits: options.maxNodeVisits ?? maxFrameNodeVisits,
+    visits: 0,
+    incomplete: false,
+    unmarked: false,
+    placeholders: 0,
+    layouts: new Map(),
+    splits: new Map(),
+    maskBoxes: new Map(),
+  };
+  drawChildren(ctx, page.children, IDENTITY_M, 0);
   backend.restore();
+  return { complete: !ctx.incomplete, nodeVisits: ctx.visits };
 }
