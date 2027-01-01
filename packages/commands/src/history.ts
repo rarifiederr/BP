@@ -140,3 +140,71 @@ export function compactPatches(
   }
   return { patches: [...lastForward.values()], inversePatches: [...firstInverse.values()] };
 }
+
+/** Op count a gesture may reach before it is first compacted. */
+const GESTURE_COMPACT_FLOOR = 1024;
+
+/**
+ * The patches of an open gesture, bounded in memory. Compacted with {@link compactPatches} whenever the op count passes
+ * `GESTURE_COMPACT_FLOOR` and twice the count left by the last compaction (amortized O(1) per op), and always before a
+ * dispatch is refused for passing `maxOps`.
+ */
+export class GesturePatches {
+  private forward: Patch[] = [];
+  /** One chunk per addition, oldest first, so adding never shifts the earlier ones. */
+  private inverseChunks: (readonly Patch[])[] = [];
+  private inverseCount = 0;
+  private compactedSize = 0;
+  private readonly maxOps: number;
+
+  constructor(maxOps: number) {
+    this.maxOps = maxOps;
+  }
+
+  get isEmpty(): boolean {
+    return this.forward.length === 0;
+  }
+
+  /**
+   * Adds one dispatch's patches. Returns false, changing nothing, if the gesture would hold more than `maxOps` ops
+   * even after compaction.
+   */
+  add(patches: readonly Patch[], inversePatches: readonly Patch[]): boolean {
+    const size = this.forward.length + this.inverseCount + patches.length + inversePatches.length;
+    if (size <= this.maxOps && size <= Math.max(GESTURE_COMPACT_FLOOR, 2 * this.compactedSize)) {
+      // Not `push(...patches)`: a large spread overflows the call stack.
+      for (const p of patches) {
+        this.forward.push(p);
+      }
+      this.inverseChunks.push(inversePatches);
+      this.inverseCount += inversePatches.length;
+      return true;
+    }
+    const next = compactPatches(this.forward.concat(patches), inversePatches.concat(this.inverse()));
+    const nextSize = next.patches.length + next.inversePatches.length;
+    if (nextSize > this.maxOps) {
+      return false;
+    }
+    this.forward = next.patches as Patch[];
+    this.inverseChunks = [next.inversePatches];
+    this.inverseCount = next.inversePatches.length;
+    this.compactedSize = nextSize;
+    return true;
+  }
+
+  /** The inverse patches, newest addition first (the order they apply in). */
+  inverse(): Patch[] {
+    const out: Patch[] = [];
+    for (let i = this.inverseChunks.length - 1; i >= 0; i--) {
+      for (const p of this.inverseChunks[i] as readonly Patch[]) {
+        out.push(p);
+      }
+    }
+    return out;
+  }
+
+  /** The gesture as the patches of one history entry. */
+  compacted(): { patches: readonly Patch[]; inversePatches: readonly Patch[] } {
+    return compactPatches(this.forward, this.inverse());
+  }
+}
