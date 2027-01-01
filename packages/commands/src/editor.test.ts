@@ -404,7 +404,7 @@ describe('gestures', () => {
     expect(changes[2]?.patches).toHaveLength(2);
   });
 
-  it('does not compact when ops are not all replaces', () => {
+  it('keeps the insert when compacting a gesture that also moves', () => {
     const editor = make();
     editor.beginGesture('Draw');
     editor.dispatch('node.insert', { parentId: 'n1', node: createNode('rectangle', {}, sequentialIds('r')) });
@@ -804,6 +804,44 @@ describe('open gesture size (#96)', () => {
     expect(editor.getState().document).toStrictEqual(final);
   });
 
+  it('stays bounded when a node is created and then dragged', () => {
+    const editor = make({ validate: 'off', history: { maxGesturePatchOps: 2000 } });
+    const start = editor.getState().document;
+    editor.beginGesture();
+    expect(insert(editor, 'a').ok).toBe(true);
+    for (let i = 0; i < 5_000; i++) {
+      expect(editor.dispatch('node.move', { ids: ['a1'], dx: 1, dy: 1 }).ok).toBe(true);
+    }
+    const final = editor.getState().document;
+    editor.endGesture();
+    expect(editor.undo()).toBe(true);
+    expect(editor.getState().document).toStrictEqual(start);
+    expect(editor.redo()).toBe(true);
+    expect(editor.getState().document).toStrictEqual(final);
+  });
+
+  it('caps an open gesture at 500,000 ops by default', () => {
+    const registry = new CommandRegistry();
+    registry.register(
+      defineCommand<number>({
+        type: 'x.grow',
+        label: 'Grow',
+        run(d, count) {
+          const list = d.nodes.n2!.transform as number[];
+          for (let i = 0; i < count; i++) {
+            list.push(i); // one `add` and one inverse op each, never compacted
+          }
+        },
+      }),
+    );
+    const editor = make({ registry, validate: 'off' });
+    editor.beginGesture();
+    expect(editor.dispatchCommand({ type: 'x.grow', args: 250_000 }).ok).toBe(true);
+    const refused = editor.dispatchCommand({ type: 'x.grow', args: 1 });
+    expect(refused.ok ? null : refused.error.code).toBe('gesture_too_large');
+    expect(cancelledOps(editor)).toBe(250_000);
+  });
+
   it('compacts before refusing, even below the compaction floor', () => {
     const editor = make({ history: { maxGesturePatchOps: 4 } });
     editor.beginGesture();
@@ -881,7 +919,7 @@ describe('open gesture size (#96)', () => {
     editor.dispatch('node.move', { ids: ['a1'], dx: 3, dy: 3 });
     editor.dispatch('node.rename', { id: 'a1', name: 'first' });
     editor.dispatch('node.rename', { id: 'a1', name: 'second' });
-    moves(); // past the threshold again, no longer compactable
+    moves(); // past the threshold again, compacted despite the insert before it
     editor.dispatch('node.delete', { ids: ['a1'] });
     insert(editor, 'b');
     const final = editor.getState().document;
