@@ -729,6 +729,23 @@ body {
   animation: bp-fade-out var(--bp-duration-fade) forwards;
 }
 
+/* The canvas's incomplete-frame notice (#286): the toast surface, at the bottom of the canvas area. */
+.bp-canvas-notice {
+  position: absolute;
+  bottom: var(--bp-space-5);
+  left: var(--bp-space-5);
+  right: var(--bp-space-5);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.bp-canvas-notice .bp-toast-message {
+  font: var(--bp-font-size-small) / var(--bp-line-height-small) var(--bp-font-family);
+  text-align: center;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bp-dialog[open],
   .bp-dialog::backdrop,

@@ -378,7 +378,8 @@ Accepted or open:
 
 - The budget counts nodes, not their cost. A frame at the limit can still take seconds, and every pan or zoom repeats
   it. A node with many paints or costly effects (#115) costs more than one visit's worth.
-- The canvas host shows no notice for an incomplete frame yet (#281).
+- While the latest frame is incomplete, the canvas shows a passive notice (#286). Raster export and Preview don't use
+  `drawScene` yet; when they do, they must check `complete` too (#31).
 
 ## 7. Open findings by area
 
