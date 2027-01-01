@@ -155,6 +155,10 @@ function rectIn(m: Matrix, x: number, y: number, width: number, height: number):
  * Bounds of `node` mapped through `m` (node local space to the target space); `node.transform` is the
  * caller's business. Geometry plus stroke extent, no effects. `null` when `m` (or a child's matrix) isn't
  * {@link isRenderableMatrix}, so the result is never `NaN` or infinite.
+ *
+ * `seen` is for the recursion: each node below `node` is measured once. In a valid tree that changes nothing; in an
+ * unvalidated document with shared children or a cycle it keeps the walk linear, and a repeat visit adds nothing
+ * to the box (#287).
  */
 export function boundsInSpace(
   doc: BpDocument,
@@ -162,6 +166,7 @@ export function boundsInSpace(
   m: Matrix,
   measure: TextMeasurer = estimateTextSize,
   depth = 0,
+  seen = new Set<NodeId>(),
 ): Rect | null {
   if (depth > 256 || !isRenderableMatrix(m)) {
     return null;
@@ -169,7 +174,11 @@ export function boundsInSpace(
   const s = matrixScale(m);
   const childBounds = (id: NodeId): Rect | null => {
     const child = getNode(doc, id);
-    return child === undefined ? null : boundsInSpace(doc, child, multiply(m, child.transform), measure, depth + 1);
+    if (child === undefined || seen.has(id)) {
+      return null;
+    }
+    seen.add(id);
+    return boundsInSpace(doc, child, multiply(m, child.transform), measure, depth + 1, seen);
   };
   const unionChildren = (ids: readonly NodeId[]): Rect | null =>
     ids.reduce<Rect | null>((acc, id) => {
