@@ -11,7 +11,7 @@ import {
   type BackendKind,
   type SurfaceHandle,
 } from './canvaskit/surface';
-import { drawScene } from './draw/draw-scene';
+import { drawScene, type FrameResult } from './draw/draw-scene';
 import { buildParentIndex, type ParentIndex } from './geometry/bounds';
 import { DEFAULT_VIEW_OPTIONS, type PrototypeWires, type ViewOptions } from './draw/grids';
 import { drawOverlay, hitTestOverlay, type OverlayHit, type OverlayLayout } from './draw/overlay';
@@ -22,9 +22,9 @@ import { DEFAULT_VIEWPORT, screenToDocument, type Point, type Viewport } from '.
 export interface RendererOptions {
   /** `auto` (default) tries WebGL2 and falls back to software. */
   readonly backend?: BackendChoice;
-  /** The browser lost the WebGL context; frames are skipped until it comes back. */
-  /** Called after each frame is flushed (e2e diagnostics). */
+  /** Called after each frame is flushed, with {@link Renderer.lastFrame} already set to that frame's result. */
   readonly onFrame?: (renderer: Renderer) => void;
+  /** The browser lost the WebGL context; frames are skipped until it comes back. */
   readonly onContextLost?: () => void;
   readonly onContextRestored?: () => void;
 }
@@ -62,6 +62,7 @@ export class Renderer {
   private css = { width: 0, height: 0 };
   private dpr = 1;
   private lost = false;
+  private frameResult: FrameResult | null = null;
   private chromeFont: ChromeFont | null = null;
   /** The overlay the last frame drew, for hit testing. */
   private layout: OverlayLayout = NO_LAYOUT;
@@ -268,6 +269,11 @@ export class Renderer {
     return this.layout;
   }
 
+  /** What `drawScene` returned for the last flushed frame, or `null` before the first one. */
+  get lastFrame(): FrameResult | null {
+    return this.frameResult;
+  }
+
   /** Asks for a redraw on the next animation frame. Setters call it; nothing runs while idle. */
   invalidate(): void {
     this.changed = true;
@@ -359,7 +365,7 @@ export class Renderer {
         cssWidth: this.css.width,
         cssHeight: this.css.height,
       };
-      drawScene(this.backend, this.doc, this.pageId, frame);
+      const result = drawScene(this.backend, this.doc, this.pageId, frame);
       this.layout = drawOverlay(this.backend, {
         doc: this.doc,
         pageId: this.pageId,
@@ -371,6 +377,7 @@ export class Renderer {
         view: this.view,
       });
       surface.flush();
+      this.frameResult = result;
       this.options.onFrame?.(this);
     } finally {
       this.backend.end();
