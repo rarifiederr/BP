@@ -295,7 +295,7 @@ SHA-256 against the id (`resource_mismatch`).
   `mp41`, `mp42`, `avc1`, `M4V `), so QuickTime, HEIC and AVIF are refused.
 - **Accepted:** only the magic bytes are checked. A Lottie resource needs only `{` as its first non-blank byte, and an
   image's `width` and `height` aren't checked against the image. The decoders (the browser, CanvasKit) get the bytes as
-  they are; see Renderer in §6.
+  they are; see §6.1 and Renderer in §7.
 
 ### 5.7 Properties
 
@@ -354,13 +354,33 @@ Open:
   the history out of step with the document. #96 item 1 proposes refusing `Object.prototype` names in `IdSchema`, which
   would also close this.
 - #143 (zip reader, §5.3), #229 and #230 (read worker, §5.1).
-- A schema-valid document can still make the renderer do too much work or trap CanvasKit: see Renderer in §6.
+- A schema-valid document can still make the renderer do too much work or trap CanvasKit: see §6.1 and Renderer in §7.
 
 Accepted, as described above: the main-thread fallback where there are no workers (§5.1); everything in memory up to the
 limits (§5.2); the zip parser's leniency (§5.3); hashes that show consistency, not origin (§5.3); resource types checked
 by magic bytes only (§5.6).
 
-## 6. Open findings by area
+## 6. Renderer
+
+### 6.1 Work per frame (#101, #281)
+
+The validator caps the cells along each chain of nested repeat grids (`maxGridCells`, ADR 0002), but not the work of a
+whole frame: cells times template size, or many sibling grids, can ask a valid document for billions of node draws.
+`drawScene` therefore makes at most **2,000,000 node visits per frame** (`maxFrameNodeVisits`). A visit is one request
+to draw a node, a repeat-grid cell's template included, whether or not it paints. When the budget is used up the walk
+stops, and `drawScene` returns `complete: false`. It marks what it skipped where a box is known without walking the
+subtree (artboards, repeat grids, scroll groups), with at most 64 placeholders (`maxFramePlaceholders`). Work that
+walks a subtree or a child list (a grid template's box, a container mask's box, a group's mask split) is done once per
+node per frame. This also bounds documents that reach the renderer without validation in the number of cells; it is not
+a substitute for validation.
+
+Accepted or open:
+
+- The budget counts nodes, not their cost. A frame at the limit can still take seconds, and every pan or zoom repeats
+  it. A node with many paints or costly effects (#115) costs more than one visit's worth.
+- The canvas host shows no notice for an incomplete frame yet (#281).
+
+## 7. Open findings by area
 
 | Area             | Issues                                   |
 | ---------------- | ---------------------------------------- |
@@ -369,5 +389,5 @@ by magic bytes only (§5.6).
 | Recent files     | #198 items 1 and 2, #204                 |
 | Recovery         | #190, #192                               |
 | Native menu bar  | #166                                     |
-| Renderer         | #101, #111, #115, #118, #240             |
+| Renderer         | #101, #111, #115, #118, #240, #281       |
 | Process and CI   | #68, #94, #186                           |

@@ -73,7 +73,13 @@ export {
 } from './draw/grids';
 export type { BackendChoice, BackendKind } from './canvaskit/surface';
 export { FrameScheduler, type SchedulerOptions } from './scheduler';
-export { drawScene } from './draw/draw-scene';
+export {
+  drawScene,
+  maxFrameNodeVisits,
+  maxFramePlaceholders,
+  type DrawSceneOptions,
+  type FrameResult,
+} from './draw/draw-scene';
 export {
   ARTBOARD_TITLE_COLOR,
   ARTBOARD_TITLE_COLOR_HOVER,
