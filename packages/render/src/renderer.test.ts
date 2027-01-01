@@ -1,8 +1,9 @@
-import { solidPaint } from '@bp/model';
+import { solidPaint, validateDocument } from '@bp/model';
 import type { CanvasKit, Surface } from 'canvaskit-wasm';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeKit, FakeCanvas } from './canvaskit/fake-surfaces';
 import { loadNodeCanvasKit, loadNodeChromeFont } from './canvaskit/node-canvaskit';
+import { maxFrameNodeVisits } from './draw/draw-scene';
 import { DEFAULT_VIEW_OPTIONS, Renderer } from './renderer';
 import { fill, makeDoc, PAGE, translateM } from './test-helpers';
 
@@ -95,6 +96,43 @@ describe('Renderer', () => {
     expect(pixel(real, surface, 50, 50)).toEqual([255, 0, 0]);
     expect(pixel(real, surface, 70, 70)).toEqual([0xe5, 0xe5, 0xe5]);
   });
+
+  it('keeps the result of the last frame, set before onFrame runs', async () => {
+    const seen: (boolean | undefined)[] = [];
+    const { renderer, doc } = setup(true, { onFrame: (r: Renderer) => seen.push(r.lastFrame?.complete) });
+    expect(renderer.lastFrame).toBeNull();
+    renderer.resize(100, 100, 1);
+    renderer.setDocument(doc.doc, PAGE);
+    await renderer.whenIdle();
+    expect(renderer.lastFrame).toEqual({ complete: true, nodeVisits: 1 });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((complete) => complete === true)).toBe(true);
+  });
+
+  it('reports an incomplete frame, then a complete one', async () => {
+    const onFrame = vi.fn<(r: Renderer) => void>();
+    const { renderer } = setup(true, { onFrame });
+    // 10,000 cells of a group with 201 rectangles, all but one hidden: over the node-visit budget, and cheap to walk.
+    const t = makeDoc();
+    const props = { columns: 100, rows: 100, width: 200, height: 200, colGap: 0, rowGap: 0 };
+    t.add('repeatGrid', 'g', { ...props, children: ['cell'] });
+    t.add('group', 'cell');
+    t.doc.pages[0]?.children.pop(); // the template is a child of the grid only
+    for (let i = 0; i < 201; i += 1) {
+      const size = { width: 2, height: 2, fills: fill(), strokes: [], visible: i === 0 };
+      t.add('rectangle', `r${i}`, size, 'cell');
+    }
+    expect(validateDocument(t.doc).ok).toBe(true);
+    renderer.resize(300, 300, 1);
+    renderer.setDocument(t.doc, PAGE);
+    await renderer.whenIdle();
+    expect(renderer.lastFrame).toEqual({ complete: false, nodeVisits: maxFrameNodeVisits });
+    // Panned away, the grid is culled and the frame is complete again.
+    renderer.setViewport({ zoom: 1, panX: 5000, panY: 5000 });
+    await renderer.whenIdle();
+    expect(renderer.lastFrame?.complete).toBe(true);
+    expect(onFrame).toHaveBeenLastCalledWith(renderer);
+  }, 60_000);
 
   it('reads back a device pixel', async () => {
     const { renderer, doc } = setup();
