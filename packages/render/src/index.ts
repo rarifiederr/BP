@@ -75,7 +75,7 @@ export type { BackendChoice, BackendKind } from './canvaskit/surface';
 export { FrameScheduler, type SchedulerOptions } from './scheduler';
 export {
   drawScene,
-  maxFrameNodeVisits,
+  maxFrameWork,
   maxFramePlaceholders,
   type DrawSceneOptions,
   type FrameResult,
