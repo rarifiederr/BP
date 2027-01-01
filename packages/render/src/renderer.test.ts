@@ -3,7 +3,7 @@ import type { CanvasKit, Surface } from 'canvaskit-wasm';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeKit, FakeCanvas } from './canvaskit/fake-surfaces';
 import { loadNodeCanvasKit, loadNodeChromeFont } from './canvaskit/node-canvaskit';
-import { maxFrameNodeVisits } from './draw/draw-scene';
+import { maxFrameWork } from './draw/draw-scene';
 import { DEFAULT_VIEW_OPTIONS, Renderer } from './renderer';
 import { fill, makeDoc, PAGE, translateM } from './test-helpers';
 
@@ -104,7 +104,7 @@ describe('Renderer', () => {
     renderer.resize(100, 100, 1);
     renderer.setDocument(doc.doc, PAGE);
     await renderer.whenIdle();
-    expect(renderer.lastFrame).toEqual({ complete: true, nodeVisits: 1 });
+    expect(renderer.lastFrame).toEqual({ complete: true, work: 2 });
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((complete) => complete === true)).toBe(true);
   });
@@ -126,7 +126,7 @@ describe('Renderer', () => {
     renderer.resize(300, 300, 1);
     renderer.setDocument(t.doc, PAGE);
     await renderer.whenIdle();
-    expect(renderer.lastFrame).toEqual({ complete: false, nodeVisits: maxFrameNodeVisits });
+    expect(renderer.lastFrame).toEqual({ complete: false, work: maxFrameWork });
     // Panned away, the grid is culled and the frame is complete again.
     renderer.setViewport({ zoom: 1, panX: 5000, panY: 5000 });
     await renderer.whenIdle();

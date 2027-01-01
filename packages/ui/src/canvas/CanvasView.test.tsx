@@ -28,7 +28,7 @@ function fakeRenderer() {
     hitTestDocument: vi.fn<(point: { x: number; y: number }) => unknown>(() => null),
     overlayLayout: { selection: null as { box: { x: number; y: number }[] } | null },
     backendKind: 'software',
-    lastFrame: null as { complete: boolean; nodeVisits: number } | null,
+    lastFrame: null as { complete: boolean; work: number } | null,
     readPixel: vi.fn(() => null),
   };
 }
@@ -389,7 +389,7 @@ describe('CanvasView incomplete-frame notice', () => {
     await settle();
     const frame = (complete: boolean, index = 0) => {
       const { renderer, options } = created[index]!;
-      renderer.lastFrame = { complete, nodeVisits: 1 };
+      renderer.lastFrame = { complete, work: 1 };
       act(() => options.onFrame?.(renderer as unknown as Renderer));
     };
     return { created, createRenderer, commits, frame };
