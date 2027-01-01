@@ -1,13 +1,13 @@
-import { solidPaint, validateDocument } from '@bp/model';
+import { DOCUMENT_LIMITS, solidPaint, validateDocument } from '@bp/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as bounds from '../geometry/bounds';
 import { fill, makeDoc, PAGE, RecordingBackend, translateM, type TestDoc } from '../test-helpers';
 import type { FrameInfo, PaintSpec, ShapeSpec } from './backend';
-import { drawScene, maxFrameNodeVisits, maxFramePlaceholders, type DrawSceneOptions } from './draw-scene';
+import { drawScene, maxFrameWork, maxFramePlaceholders, type DrawSceneOptions } from './draw-scene';
 import { parseColor } from './paint';
 import { SKIPPED_CONTENT_COLOR } from './theme';
 
-// The per-frame node-visit budget (#281).
+// The per-frame work budget (#281, #287).
 
 // A backstop against uncounted per-visit work (without the per-frame caches the walk takes minutes), not a
 // benchmark: shared CI runners under coverage have taken 2.8 s for a frame that takes 0.55 s on a developer machine.
@@ -65,7 +65,7 @@ function gridOfGroup(t: TestDoc, columns: number, rows: number, parent?: string)
   addGrid(t, 'grid', ['group', 'cell'], { columns, rows, width: 1000, height: 800, colGap: 0, rowGap: 0 }, parent);
 }
 
-describe('frame node-visit budget', () => {
+describe('frame work budget', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -78,14 +78,14 @@ describe('frame node-visit budget', () => {
       for (let i = 0; i < 1000; i += 1) {
         t.add('rectangle', `r${i}`, rect(8), 'cell');
       }
-      expect(validateDocument(t.doc).ok).toBe(true);
+      expect(validateDocument(t.doc)).toMatchObject({ ok: true });
       const backend = new CountingBackend();
       const start = performance.now();
       const result = drawScene(backend, t.doc, PAGE, FRAME);
       expect(performance.now() - start).toBeLessThan(WALL_CLOCK_CEILING_MS);
-      expect(result).toEqual({ complete: false, nodeVisits: maxFrameNodeVisits });
+      expect(result).toEqual({ complete: false, work: maxFrameWork });
       expect(backend.drawn).toBeGreaterThan(0);
-      expect(backend.drawn).toBeLessThanOrEqual(maxFrameNodeVisits);
+      expect(backend.drawn).toBeLessThanOrEqual(maxFrameWork);
       expect(backend.marks).toBe(1);
     },
     SLOW_TEST_TIMEOUT_MS,
@@ -100,11 +100,11 @@ describe('frame node-visit budget', () => {
         const props = { columns: 2, rows: 1, width: 8, height: 4, colGap: 0, rowGap: 0 };
         addGrid(t, `g${i}`, ['rectangle', `r${i}`, rect(4)], props, 'cell');
       }
-      expect(validateDocument(t.doc).ok).toBe(true);
+      expect(validateDocument(t.doc)).toMatchObject({ ok: true });
       const backend = new CountingBackend();
       const result = drawScene(backend, t.doc, PAGE, FRAME);
-      expect(result).toEqual({ complete: false, nodeVisits: maxFrameNodeVisits });
-      expect(backend.drawn).toBeLessThanOrEqual(maxFrameNodeVisits);
+      expect(result).toEqual({ complete: false, work: maxFrameWork });
+      expect(backend.drawn).toBeLessThanOrEqual(maxFrameWork);
       expect(backend.marks).toBeGreaterThan(0);
       expect(backend.marks).toBeLessThanOrEqual(maxFramePlaceholders);
     },
@@ -119,25 +119,27 @@ describe('frame node-visit budget', () => {
     t.add('scrollGroup', 's', { viewport: { x: 0, y: 0, width: 50, height: 50 } }, 'ab');
     t.add('rectangle', 'r2', rect(8), 's');
     const capped = run(t);
-    const free = run(t, { maxNodeVisits: Infinity });
+    const free = run(t, { maxWork: Infinity });
     expect(capped.backend.calls).toEqual(free.backend.calls);
     expect(capped.marks).toHaveLength(0);
     expect(capped.result).toEqual(free.result);
     expect(capped.result.complete).toBe(true);
     // A budget of exactly the visits needed is still complete; one less is not.
-    const needed = capped.result.nodeVisits;
-    expect(run(t, { maxNodeVisits: needed }).backend.calls).toEqual(free.backend.calls);
-    expect(run(t, { maxNodeVisits: needed - 1 }).result).toEqual({ complete: false, nodeVisits: needed - 1 });
+    const needed = capped.result.work;
+    expect(run(t, { maxWork: needed }).backend.calls).toEqual(free.backend.calls);
+    const short = run(t, { maxWork: needed - 1 }).result;
+    expect(short.complete).toBe(false);
+    expect(short.work).toBeLessThan(needed);
   });
 
-  it('counts every repeat-grid cell as a visit and stops enumerating at the budget', () => {
+  it('charges every repeat-grid cell for its visit and stops enumerating at the budget', () => {
     // Not a valid document: 10^12 cells, all on one spot or hidden, must still end.
     for (const visible of [true, false]) {
       const t = makeDoc();
       const props = { columns: 1e6, rows: 1e6, width: 1000, height: 800, colGap: 0, rowGap: 0 };
       addGrid(t, 'g', ['rectangle', 'r', { ...rect(0.001), visible }], props);
-      const { result } = run(t, { maxNodeVisits: 500 });
-      expect(result).toEqual({ complete: false, nodeVisits: 500 });
+      const { result } = run(t, { maxWork: 500 });
+      expect(result).toEqual({ complete: false, work: 500 });
     }
   });
 
@@ -152,9 +154,9 @@ describe('frame node-visit budget', () => {
       rowGap: 0,
       transform: translateM(5, 6),
     });
-    const { backend, marks, result } = run(t, { maxNodeVisits: 4 });
+    const { backend, marks, result } = run(t, { maxWork: 7 });
     expect(result.complete).toBe(false);
-    // The grid and three cells.
+    // The grid (1) and three cells (a visit and a fill each).
     expect(backend.draws).toHaveLength(4);
     expect(marks).toHaveLength(1);
     expect(backend.draws.at(-1)).toBe(marks[0]);
@@ -172,8 +174,9 @@ describe('frame node-visit budget', () => {
         fills: [solidPaint('#ffffffff')],
       });
     }
-    const { backend, marks, result } = run(t, { maxNodeVisits: 1 });
-    expect(result).toEqual({ complete: false, nodeVisits: 1 });
+    // The first artboard: its visit and its fill.
+    const { backend, marks, result } = run(t, { maxWork: 2 });
+    expect(result).toEqual({ complete: false, work: 2 });
     expect(marks).toHaveLength(maxFramePlaceholders);
     expect(backend.draws).toHaveLength(1 + maxFramePlaceholders);
   });
@@ -185,8 +188,8 @@ describe('frame node-visit budget', () => {
     t.add('rectangle', 'a', rect(10), 'cell');
     t.add('rectangle', 'b', rect(10), 'cell');
     t.add('rectangle', 'after', rect(10), 'ab');
-    // ab, grid, cell, a: the group and grid are cut off (one mark, on the grid), then the artboard's sibling.
-    const { marks } = run(t, { maxNodeVisits: 4 });
+    // ab, grid, cell, a (a visit and a fill): the group and grid are cut off (one mark, on the grid), then the artboard's sibling.
+    const { marks } = run(t, { maxWork: 5 });
     expect(marks).toHaveLength(2);
   });
 
@@ -195,7 +198,7 @@ describe('frame node-visit budget', () => {
     t.add('group', 'g');
     t.add('rectangle', 'a', rect(), 'g');
     t.add('rectangle', 'b', rect(), 'g');
-    const { marks, result } = run(t, { maxNodeVisits: 2 });
+    const { marks, result } = run(t, { maxWork: 3 });
     expect(result.complete).toBe(false);
     expect(marks).toHaveLength(0);
   });
@@ -249,7 +252,7 @@ describe('frame node-visit budget', () => {
       }
       expect(elapsed).toBeLessThan(WALL_CLOCK_CEILING_MS);
       expect(result.complete).toBe(true);
-      expect(result.nodeVisits).toBeGreaterThan(8000 * 5);
+      expect(result.work).toBeGreaterThan(8000 * 5);
     },
     SLOW_TEST_TIMEOUT_MS,
   );
@@ -271,7 +274,7 @@ describe('frame node-visit budget', () => {
       const start = performance.now();
       const { result } = run(t);
       expect(performance.now() - start).toBeLessThan(5000);
-      expect(result).toEqual({ complete: true, nodeVisits: 1 });
+      expect(result).toEqual({ complete: true, work: 1 });
     },
     SLOW_TEST_TIMEOUT_MS,
   );
@@ -281,7 +284,7 @@ describe('frame node-visit budget', () => {
     t.add('scrollGroup', 's', { viewport: { x: 0, y: 0, width: 50, height: 50 } });
     t.add('rectangle', 'a', rect(10), 's');
     t.add('rectangle', 'b', rect(10), 's');
-    const { marks } = run(t, { maxNodeVisits: 2 });
+    const { marks } = run(t, { maxWork: 3 });
     expect(marks).toHaveLength(1);
   });
 
@@ -290,7 +293,7 @@ describe('frame node-visit budget', () => {
     t.add('rectangle', 'first', rect());
     t.add('artboard', 'hidden', { width: 50, height: 50, visible: false });
     t.add('artboard', 'transparent', { width: 50, height: 50, opacity: 0 });
-    const { marks, result } = run(t, { maxNodeVisits: 1 });
+    const { marks, result } = run(t, { maxWork: 2 });
     expect(result.complete).toBe(false);
     expect(marks).toHaveLength(0);
   });
@@ -299,7 +302,7 @@ describe('frame node-visit budget', () => {
     const t = makeDoc();
     t.add('rectangle', 'first', rect());
     t.add('artboard', 'ab', { width: 50, height: 50, transform: [2, 0, 0, 2, 0, 0] });
-    const { marks } = run(t, { maxNodeVisits: 1 }, { ...FRAME, viewport: { zoom: 4, panX: 0, panY: 0 } });
+    const { marks } = run(t, { maxWork: 2 }, { ...FRAME, viewport: { zoom: 4, panX: 0, panY: 0 } });
     expect(marks).toHaveLength(1);
     expect(marks[0]?.paint.stroke?.width).toBe(2 / 8);
   });
@@ -310,8 +313,136 @@ describe('frame node-visit budget', () => {
       [makeDoc().doc, 'no-such-page'],
     ] as const) {
       const backend = new RecordingBackend();
-      expect(drawScene(backend, doc, page, FRAME)).toEqual({ complete: true, nodeVisits: 0 });
+      expect(drawScene(backend, doc, page, FRAME)).toEqual({ complete: true, work: 0 });
       expect(backend.draws).toHaveLength(0);
     }
+  });
+});
+
+// What one visit costs (#287): paints and path size.
+describe('frame work weighting', () => {
+  /** Path data of at most `length` characters inside an 8 x 8 box, ending closed. */
+  const pathData = (length: number): string => `M 0 0${' L 8 8 L 0 0'.repeat(Math.floor((length - 7) / 12))} Z`;
+  const fills = (count: number) => Array.from({ length: count }, () => solidPaint('#336699ff'));
+  const strokes = (count: number) =>
+    Array.from({ length: count }, () => ({
+      visible: true,
+      paint: solidPaint('#000000ff'),
+      width: 1,
+      align: 'inside' as const,
+      cap: 'butt' as const,
+      join: 'miter' as const,
+      miterLimit: 4,
+      dash: [],
+      dashOffset: 0,
+    }));
+
+  /** Counts every rasterization of a path (draws and clips) and the commands each one walks. */
+  class PathCountingBackend extends CountingBackend {
+    rasterized = 0;
+    commands = 0;
+    private count(shape: ShapeSpec): void {
+      if (shape.kind === 'path' && shape.commands.length > 100) {
+        this.rasterized += 1;
+        this.commands += shape.commands.length;
+      }
+    }
+    override clipShape(shape: ShapeSpec): void {
+      this.count(shape);
+    }
+    override drawShape(shape: ShapeSpec, paint: PaintSpec): void {
+      this.count(shape);
+      super.drawShape(shape, paint);
+    }
+  }
+
+  function draw(t: TestDoc, options?: DrawSceneOptions) {
+    const backend = new PathCountingBackend();
+    const result = drawScene(backend, t.doc, PAGE, FRAME, options);
+    return { backend, result };
+  }
+
+  it(
+    'bounds the path commands of a valid 100 x 100 grid of one huge path with 100 fills',
+    () => {
+      const t = makeDoc();
+      const props = { columns: 100, rows: 100, width: 1000, height: 800, colGap: 0, rowGap: 0 };
+      t.add('repeatGrid', 'grid', { ...props, children: ['p'] });
+      t.add('path', 'p', { d: pathData(DOCUMENT_LIMITS.maxPathDataLength), fills: fills(100), strokes: [] });
+      t.doc.pages[0]?.children.pop();
+      expect(validateDocument(t.doc)).toMatchObject({ ok: true });
+      const { backend, result } = draw(t);
+      expect(result.complete).toBe(false);
+      expect(result.work).toBeLessThanOrEqual(maxFrameWork);
+      expect(backend.rasterized).toBeGreaterThan(0);
+      // Each unit pays for at most 1,000 commands. Counting visits alone allowed 10^6 draws of 349,000 commands.
+      expect(backend.commands).toBeLessThanOrEqual(maxFrameWork * 1000);
+      expect(backend.marks).toBe(1);
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
+
+  it('charges each fill, and each inside stroke twice for its clip', () => {
+    const t = makeDoc();
+    t.add('rectangle', 'r', { width: 10, height: 10, fills: fills(100), strokes: strokes(100) });
+    expect(validateDocument(t.doc)).toMatchObject({ ok: true });
+    // The visit, 100 fills, and 100 clips and draws.
+    expect(draw(t).result).toEqual({ complete: true, work: 301 });
+  });
+
+  it('draws a leaf only when all of its cost fits', () => {
+    const t = makeDoc();
+    t.add('rectangle', 'r', { width: 10, height: 10, fills: fills(3), strokes: [] });
+    t.add('rectangle', 'later', rect(), undefined);
+    expect(draw(t, { maxWork: 6 }).result).toEqual({ complete: true, work: 6 });
+    const short = draw(t, { maxWork: 3 });
+    // Nothing of the leaf is drawn, and nothing after it even though it would fit.
+    expect(short.result).toEqual({ complete: false, work: 1 });
+    expect(short.backend.drawn).toBe(0);
+  });
+
+  it('charges a culled leaf, or one with nothing to paint, only its visit', () => {
+    const t = makeDoc();
+    t.add('rectangle', 'away', { width: 10, height: 10, fills: fills(100), transform: translateM(5000, 0) });
+    t.add('rectangle', 'bare', { width: 10, height: 10, fills: [], strokes: [] });
+    expect(draw(t).result).toEqual({ complete: true, work: 2 });
+  });
+
+  it('charges a path one unit more per 1,000 commands, for each draw', () => {
+    const t = makeDoc();
+    // `M`, 2,000 `L`s and `Z`: 2,002 commands.
+    t.add('path', 'p', { d: pathData(12_007), fills: fills(2), strokes: [] });
+    expect(draw(t).result).toEqual({ complete: true, work: 1 + 2 * 3 });
+  });
+
+  it('charges an artboard its fills', () => {
+    const t = makeDoc();
+    t.add('artboard', 'ab', { width: 50, height: 50, fills: fills(5) });
+    expect(draw(t).result).toEqual({ complete: true, work: 6 });
+    expect(draw(t, { maxWork: 5 }).backend.drawn).toBe(0);
+  });
+
+  it('charges 10 for a filter layer and for a background blur', () => {
+    const blur = { type: 'objectBlur' as const, visible: true, amount: 4 };
+    const glass = { type: 'backgroundBlur' as const, visible: true, amount: 4, brightness: 0, opacity: 1 };
+    const t = makeDoc();
+    t.add('group', 'g', { effects: [blur] });
+    t.add('rectangle', 'a', { ...rect(10), effects: [blur] }, 'g');
+    t.add('rectangle', 'b', { ...rect(10), effects: [glass] }, 'g');
+    // Group: 1 + 10. `a`: 1 + fill + 10. `b`: 1 + fill + (10 + the clip of its shape).
+    expect(draw(t).result).toEqual({ complete: true, work: 11 + 12 + 13 });
+  });
+
+  it('charges a path mask for the clip it makes in every cell', () => {
+    const t = makeDoc();
+    gridOfGroup(t, 100, 100);
+    t.add('group', 'masked', { maskId: 'm' }, 'cell');
+    t.add('path', 'm', { d: pathData(400_000), fills: fills(1), strokes: [] }, 'masked');
+    t.add('rectangle', 'r', rect(8), 'masked');
+    expect(validateDocument(t.doc)).toMatchObject({ ok: true });
+    const { backend, result } = draw(t, { maxWork: 10_000 });
+    expect(result.complete).toBe(false);
+    expect(backend.rasterized).toBeGreaterThan(0);
+    expect(backend.commands).toBeLessThanOrEqual(10_000 * 1000);
   });
 });

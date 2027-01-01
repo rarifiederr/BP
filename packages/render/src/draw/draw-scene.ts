@@ -13,25 +13,38 @@ const MAX_DEPTH = 256;
 const IDENTITY_M: Matrix = [1, 0, 0, 1, 0, 0];
 
 /**
- * The most node visits one frame makes (#281). The validator caps nodes and cells per grid chain, but not their
- * product per frame. A visit is one request to draw a node: a child of the page or of a container, or a repeat-grid
- * cell's template, whether or not it ends up drawing anything. A document without repeat grids has at most
- * `maxNodes` (500,000) of them.
+ * The most work one frame does (#281, #287). The validator caps nodes, cells per grid chain, paints and path length,
+ * but not their product per frame. The units:
+ *
+ * - 1 for each visit: one request to draw a node (a child of the page or of a container, or a repeat-grid cell's
+ *   template), whether or not it ends up drawing anything. A document without repeat grids has at most `maxNodes`
+ *   (500,000) visits.
+ * - For what a node that is not culled then draws: 1 per path draw or clip (1 for each of a leaf's paint steps, 1 more
+ *   when the step clips, and 1 for a group's mask shape), plus 1 per {@link commandsPerWorkUnit} path commands in that
+ *   shape. An artboard costs 1 per fill.
+ * - {@link effectWork} for each filter layer and each background blur.
  */
-export const maxFrameNodeVisits = 2_000_000;
+export const maxFrameWork = 2_000_000;
+
+/** Path commands that add one unit of work to one draw or clip of a path. */
+const commandsPerWorkUnit = 1_000;
+
+/** The work of a filter layer or a background blur, on top of the draws inside it. */
+const effectWork = 10;
 
 /** The most placeholders one frame draws for skipped content (#281). */
 export const maxFramePlaceholders = 64;
 
 export interface DrawSceneOptions {
-  /** Overrides {@link maxFrameNodeVisits}. */
-  readonly maxNodeVisits?: number;
+  /** Overrides {@link maxFrameWork}. */
+  readonly maxWork?: number;
 }
 
 export interface FrameResult {
-  /** `false` when the node-visit budget ran out and part of the page was not drawn. */
+  /** `false` when the work budget ran out and part of the page was not drawn. */
   readonly complete: boolean;
-  readonly nodeVisits: number;
+  /** The units of {@link maxFrameWork} the frame used. */
+  readonly work: number;
 }
 
 interface Ctx {
@@ -42,15 +55,15 @@ interface Ctx {
   /** Containers with `normal` blend that must open a layer because a descendant blends (ADR 0006 §3). */
   readonly isolating: ReadonlySet<NodeId>;
   readonly zoom: number;
-  readonly maxVisits: number;
-  visits: number;
-  /** A node was refused for lack of budget. */
+  readonly maxWork: number;
+  work: number;
+  /** A node was refused for lack of budget; every later one is refused too. */
   incomplete: boolean;
   /** Something was skipped that no enclosing placeholder marks yet. */
   unmarked: boolean;
   placeholders: number;
-  // Work that costs more than one node (it walks a subtree or a child list), done once per frame however often the
-  // node is visited, so that the visit budget bounds the frame.
+  // Computations that walk a subtree or a child list are done once per frame however often the node is visited, so
+  // that the work budget bounds the frame.
   readonly layouts: Map<Node, RepeatGridLayout | null>;
   readonly splits: Map<Node, MaskSplit>;
   readonly maskBoxes: Map<Node, Rect>;
@@ -83,6 +96,32 @@ function culled(ctx: Ctx, world: Matrix, local: Rect): boolean {
 interface MaskSplit {
   readonly mask: NodeId | undefined;
   readonly rest: readonly NodeId[];
+}
+
+/** Stops the frame: this node and every later one is skipped. Always `false`. */
+function refuse(ctx: Ctx): boolean {
+  ctx.incomplete = true;
+  ctx.unmarked = true;
+  return false;
+}
+
+/** Takes `cost` units from the budget, before the work is done. `false` (and nothing taken) when they don't fit. */
+function charge(ctx: Ctx, cost: number): boolean {
+  if (ctx.work + cost > ctx.maxWork) {
+    return refuse(ctx);
+  }
+  ctx.work += cost;
+  return true;
+}
+
+/** The work of one draw or clip of `shape`: its whole path is rasterized each time. */
+function shapeWork(shape: ShapeSpec): number {
+  return 1 + (shape.kind === 'path' ? Math.floor(shape.commands.length / commandsPerWorkUnit) : 0);
+}
+
+/** The work of a container's filter layer. */
+function filterWork(node: Node): number {
+  return effectsFor(node.effects).filter === null ? 0 : effectWork;
 }
 
 /** The value for `key`, computed on the first request of the frame. */
@@ -164,6 +203,8 @@ interface LeafPlan {
   } | null;
   /** The box the leaf can reach with its effects, in the parent's space; `null` when effects add nothing. */
   readonly visualBox: Rect | null;
+  /** What drawing the leaf costs on top of its visit (see {@link maxFrameWork}). */
+  readonly work: number;
 }
 
 const plans = new WeakMap<Node, LeafPlan>();
@@ -195,24 +236,35 @@ function buildPlan(node: Node, g: LeafGeometry): LeafPlan {
     glass !== null && g.fill !== null
       ? { shape: g.fill, box: g.box, sigma: glass.sigma, brightness: glass.brightness }
       : null;
+  const backdropWork = backdrop === null ? 0 : effectWork + shapeWork(backdrop.shape);
   if (layered) {
     const layer: LayerSpec = { opacity: node.opacity, blend, filter: fx.filter, bounds: grown };
-    return { steps: leafSteps(node, g, 1, fillOpacity), layer, backdrop, visualBox };
+    const steps = leafSteps(node, g, 1, fillOpacity);
+    const work = stepsWork(steps) + backdropWork + (fx.filter === null ? 0 : effectWork);
+    return { steps, layer, backdrop, visualBox, work };
   }
   const steps =
     blend !== 'normal' && folded.length === 1 ? folded.map((st) => ({ ...st, paint: { ...st.paint, blend } })) : folded;
-  return { steps, layer: null, backdrop, visualBox };
+  return { steps, layer: null, backdrop, visualBox, work: stepsWork(steps) + backdropWork };
 }
 
-function drawLeaf(ctx: Ctx, node: Node, parentWorld: Matrix, world: Matrix): void {
+function stepsWork(steps: readonly Step[]): number {
+  return steps.reduce((sum, step) => sum + shapeWork(step.shape) * (step.clip === undefined ? 1 : 2), 0);
+}
+
+/** `false` when the leaf doesn't fit in the budget. */
+function drawLeaf(ctx: Ctx, node: Node, parentWorld: Matrix, world: Matrix): boolean {
   const g = leafGeometry(node);
   if (g === null) {
-    return;
+    return true;
   }
-  const { steps, layer, backdrop, visualBox } = planFor(node, g);
+  const { steps, layer, backdrop, visualBox, work } = planFor(node, g);
   const off = visualBox === null ? culled(ctx, world, g.paintBox) : culled(ctx, parentWorld, visualBox);
   if (steps.length === 0 || off) {
-    return;
+    return true;
+  }
+  if (!charge(ctx, work)) {
+    return false;
   }
   const { backend } = ctx;
   backend.save();
@@ -240,6 +292,7 @@ function drawLeaf(ctx: Ctx, node: Node, parentWorld: Matrix, world: Matrix): voi
     backend.restore();
   }
   backend.restore();
+  return true;
 }
 
 const EMPTY_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
@@ -398,8 +451,17 @@ function inContainer(ctx: Ctx, node: Node, contentBox: Rect | null, body: () => 
   backend.restore();
 }
 
-function drawGroup(ctx: Ctx, node: Node, world: Matrix, depth: number): void {
+/** The work of clipping to a mask node: only a shape is rasterized; a box clip is free. */
+function maskWork(mask: Node | undefined): number {
+  const shape = mask === undefined ? null : leafGeometry(mask)?.fill;
+  return shape == null ? 0 : shapeWork(shape);
+}
+
+function drawGroup(ctx: Ctx, node: Node, world: Matrix, depth: number): boolean {
   const { mask, rest } = once(ctx.splits, node, () => splitMask(node));
+  if (!charge(ctx, filterWork(node) + (mask === undefined ? 0 : maskWork(getNode(ctx.doc, mask))))) {
+    return false;
+  }
   inContainer(ctx, node, null, () => {
     if (mask !== undefined) {
       const maskNode = getNode(ctx.doc, mask);
@@ -413,6 +475,7 @@ function drawGroup(ctx: Ctx, node: Node, world: Matrix, depth: number): void {
     }
     drawChildren(ctx, rest, world, depth + 1);
   });
+  return true;
 }
 
 function drawArtboard(
@@ -421,11 +484,14 @@ function drawArtboard(
   parentWorld: Matrix,
   world: Matrix,
   depth: number,
-): void {
+): boolean {
   const box = { x: 0, y: 0, width: node.width, height: node.height };
   // Without clipping, children may overflow the artboard, so only a clipping artboard is culled by its own rect.
   if (node.clipContent && containerCulled(ctx, node, parentWorld, world, box)) {
-    return;
+    return true;
+  }
+  if (!charge(ctx, node.fills.length + filterWork(node))) {
+    return false;
   }
   // An unclipped artboard's children may overflow, so its layer must not be bounded to its rect.
   inContainer(ctx, node, node.clipContent ? box : null, () => {
@@ -442,6 +508,7 @@ function drawArtboard(
     drawChildren(ctx, node.children, world, depth + 1);
     markSkipped(ctx, box, world);
   });
+  return true;
 }
 
 function drawScrollGroup(
@@ -450,16 +517,20 @@ function drawScrollGroup(
   parentWorld: Matrix,
   world: Matrix,
   depth: number,
-): void {
+): boolean {
   const v = node.viewport;
   if (containerCulled(ctx, node, parentWorld, world, v)) {
-    return;
+    return true;
+  }
+  if (!charge(ctx, filterWork(node))) {
+    return false;
   }
   inContainer(ctx, node, v, () => {
     ctx.backend.clipRect(v);
     drawChildren(ctx, node.children, world, depth + 1);
     markSkipped(ctx, v, world);
   });
+  return true;
 }
 
 /**
@@ -488,7 +559,7 @@ function drawRepeatGrid(
   parentWorld: Matrix,
   world: Matrix,
   depth: number,
-): void {
+): boolean {
   const box = { x: 0, y: 0, width: node.width, height: node.height };
   const templateId = node.children[0];
   const layout = once(ctx.layouts, node, () => repeatGridLayout(ctx.doc, node));
@@ -499,7 +570,10 @@ function drawRepeatGrid(
     inverse === null ||
     containerCulled(ctx, node, parentWorld, world, box)
   ) {
-    return;
+    return true;
+  }
+  if (!charge(ctx, filterWork(node))) {
+    return false;
   }
   // The visible area in the grid's own space decides which cells to draw.
   // Grown by the template's effect outset (flipped: a shadow cast to the right comes from a cell on the left).
@@ -518,9 +592,10 @@ function drawRepeatGrid(
     drawCells(ctx, templateId, layout, c0, c1, r0, r1, world, depth);
     markSkipped(ctx, box, world);
   });
+  return true;
 }
 
-/** The cells in range in row-major order, until the visit budget runs out. */
+/** The cells in range in row-major order, until the work budget runs out. */
 function drawCells(
   ctx: Ctx,
   templateId: NodeId,
@@ -550,14 +625,14 @@ function drawCells(
   }
 }
 
-/** Draws a node and its subtree. `false` when the frame's visit budget is used up, so the caller stops. */
+/** Draws a node and its subtree. `false` when the node doesn't fit in the frame's budget, so the caller stops. */
 function drawNode(ctx: Ctx, id: NodeId, parentWorld: Matrix, depth: number): boolean {
-  if (ctx.visits >= ctx.maxVisits) {
-    ctx.incomplete = true;
-    ctx.unmarked = true;
+  if (ctx.incomplete) {
+    return refuse(ctx);
+  }
+  if (!charge(ctx, 1)) {
     return false;
   }
-  ctx.visits += 1;
   const node = getNode(ctx.doc, id);
   if (node === undefined || !node.visible || depth > MAX_DEPTH || !(node.opacity > 0)) {
     return true;
@@ -571,33 +646,28 @@ function drawNode(ctx: Ctx, id: NodeId, parentWorld: Matrix, depth: number): boo
     case 'group':
     case 'symbolMaster':
     case 'symbolInstance':
-      drawGroup(ctx, node, world, depth);
-      break;
+      return drawGroup(ctx, node, world, depth);
     case 'artboard':
-      drawArtboard(ctx, node, parentWorld, world, depth);
-      break;
+      return drawArtboard(ctx, node, parentWorld, world, depth);
     case 'scrollGroup':
-      drawScrollGroup(ctx, node, parentWorld, world, depth);
-      break;
+      return drawScrollGroup(ctx, node, parentWorld, world, depth);
     case 'repeatGrid':
-      drawRepeatGrid(ctx, node, parentWorld, world, depth);
-      break;
+      return drawRepeatGrid(ctx, node, parentWorld, world, depth);
     case 'booleanGroup':
     case 'text':
     case 'image':
     case 'video':
     case 'lottie':
-      break;
+      return true;
     default:
-      drawLeaf(ctx, node, parentWorld, world);
+      return drawLeaf(ctx, node, parentWorld, world);
   }
-  return true;
 }
 
 /**
  * Draws one frame of a page: pasteboard, then the nodes bottom first. `doc` may be `null` (just the pasteboard).
  * See ADR 0005 §3 for the walk and ADR 0006 for effects and blend modes. The work is capped at
- * {@link maxFrameNodeVisits}: past it the rest is skipped, marked with placeholders where that is cheap, and the
+ * {@link maxFrameWork}: past it the rest is skipped, marked with placeholders where that is cheap, and the
  * result says the frame is incomplete.
  */
 export function drawScene(
@@ -610,7 +680,7 @@ export function drawScene(
   backend.clear(parseColor(PASTEBOARD_COLOR));
   const page = doc?.pages.find((p) => p.id === pageId);
   if (doc === null || page === undefined) {
-    return { complete: true, nodeVisits: 0 };
+    return { complete: true, work: 0 };
   }
   const topLeft = screenToDocument(frame.viewport, { x: 0, y: 0 });
   const bottomRight = screenToDocument(frame.viewport, { x: frame.cssWidth, y: frame.cssHeight });
@@ -629,8 +699,8 @@ export function drawScene(
     visible,
     isolating: isolatingContainers(doc),
     zoom: frame.viewport.zoom,
-    maxVisits: options.maxNodeVisits ?? maxFrameNodeVisits,
-    visits: 0,
+    maxWork: options.maxWork ?? maxFrameWork,
+    work: 0,
     incomplete: false,
     unmarked: false,
     placeholders: 0,
@@ -640,5 +710,5 @@ export function drawScene(
   };
   drawChildren(ctx, page.children, IDENTITY_M, 0);
   backend.restore();
-  return { complete: !ctx.incomplete, nodeVisits: ctx.visits };
+  return { complete: !ctx.incomplete, work: ctx.work };
 }
