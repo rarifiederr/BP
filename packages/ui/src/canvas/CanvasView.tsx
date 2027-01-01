@@ -11,6 +11,7 @@ import {
   type Viewport,
 } from '@bp/render';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { CANVAS_NOTICE } from './strings';
 
 /** How long a lost WebGL context may take to come back before the canvas is rebuilt. */
 export const CONTEXT_RESTORE_TIMEOUT_MS = 2000;
@@ -90,6 +91,10 @@ export function CanvasView({
   const [active, setActive] = useState<ActiveRenderer | null>(null);
   // Bumping it remounts the canvas, which is the way out of a context that never came back.
   const [generation, setGeneration] = useState(0);
+  // Whether the latest frame left content out. The ref keeps React out of every other frame: state changes only when
+  // this does (#286).
+  const [incomplete, setIncomplete] = useState(false);
+  const incompleteRef = useRef(false);
   // Read through a ref, so that a new callback doesn't restart the renderer.
   const onResizeRef = useRef(onResize);
   useLayoutEffect(() => {
@@ -134,18 +139,21 @@ export function CanvasView({
           new URLSearchParams(window.location.search).get('bpRenderer') === 'software';
         renderer = createRenderer(ck, canvas, {
           ...(forceSoftware ? { backend: 'software' as const } : {}),
-          ...(import.meta.env.MODE === 'e2e'
-            ? {
-                onFrame: (r: Renderer) => {
-                  const w = window as unknown as { __bpFrames?: unknown[] };
-                  (w.__bpFrames ??= []).push({
-                    kind: r.backendKind,
-                    px: r.readPixel(150, 127),
-                    t: Math.round(performance.now()),
-                  });
-                },
-              }
-            : {}),
+          onFrame: (r: Renderer) => {
+            const cutOff = r.lastFrame?.complete === false;
+            if (cutOff !== incompleteRef.current) {
+              incompleteRef.current = cutOff;
+              setIncomplete(cutOff);
+            }
+            if (import.meta.env.MODE === 'e2e') {
+              const w = window as unknown as { __bpFrames?: unknown[] };
+              (w.__bpFrames ??= []).push({
+                kind: r.backendKind,
+                px: r.readPixel(150, 127),
+                t: Math.round(performance.now()),
+              });
+            }
+          },
           onContextLost: () => {
             restoreTimer = setTimeout(() => setGeneration((g) => g + 1), CONTEXT_RESTORE_TIMEOUT_MS);
           },
@@ -260,6 +268,14 @@ export function CanvasView({
   return (
     <div className="bp-canvas-host">
       <canvas key={generation} ref={canvasRef} aria-label="Design canvas" data-testid="canvas" className="bp-canvas" />
+      {/* The live region is always there, so that the notice is announced when it appears. */}
+      <div role="status" aria-live="polite" aria-atomic="true" className="bp-canvas-notice" data-testid="canvas-notice">
+        {incomplete && status !== 'error' && (
+          <div className="bp-toast-message" data-testid="canvas-notice-message">
+            {CANVAS_NOTICE.incomplete}
+          </div>
+        )}
+      </div>
       {status === 'error' && (
         <div data-testid="canvas-error" role="alert" className="bp-canvas-error">
           Blank Page couldn't start the canvas. Reload this page, or restart the app, and try again.
