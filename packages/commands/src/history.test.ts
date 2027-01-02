@@ -52,6 +52,39 @@ describe('compactPatches', () => {
     expect(compactPatches(p, []).patches).toBe(p);
     expect(compactPatches([], []).patches).toEqual([]);
   });
+
+  const add: Patch = { op: 'add', path: ['list', 0], value: 'new' };
+  const remove: Patch = { op: 'remove', path: ['list', 0] };
+
+  it('compacts the replace runs on each side of an add or remove, never across it', () => {
+    for (const barrier of [add, remove]) {
+      const ops = [r(['list', 0], 1), r(['list', 0], 2), barrier, r(['list', 0], 3), r(['list', 0], 4)];
+      const out = compactPatches(ops, ops);
+      expect(out.patches).toEqual([r(['list', 0], 2), barrier, r(['list', 0], 4)]);
+      expect(out.inversePatches).toEqual([r(['list', 0], 2), barrier, r(['list', 0], 4)]);
+    }
+  });
+
+  it('ends a run between a path and a strict prefix of it, in either order', () => {
+    for (const [first, second] of [
+      [['a'], ['a', 'b']],
+      [['a', 'b'], ['a']],
+      [['a'], []],
+      [[], ['a']],
+    ] as const) {
+      const ops = [r([...first], 1), r([...first], 2), r([...second], 3), r([...second], 4)];
+      expect(compactPatches(ops, []).patches).toEqual([r([...first], 2), r([...second], 4)]);
+      const alternating = [r([...first], 1), r([...second], 2), r([...first], 3)];
+      expect(compactPatches(alternating, []).patches).toBe(alternating);
+    }
+  });
+
+  it('does not move a replace across a replace of length', () => {
+    const ops = [r(['list', 2], 'a'), r(['list', 'length'], 1), r(['list', 'length'], 3), r(['list', 2], 'b')];
+    const out = compactPatches(ops, ops);
+    expect(out.patches).toBe(ops);
+    expect(out.inversePatches).toBe(ops);
+  });
 });
 
 describe('GesturePatches', () => {
@@ -72,6 +105,26 @@ describe('GesturePatches', () => {
       expect(g.inverse().length).toBeLessThanOrEqual(513);
     }
     expect(g.compacted()).toEqual({ patches: [r(['a'], 10_000)], inversePatches: [r(['a'], 0)] });
+  });
+
+  it('stays bounded when an add is followed by many replaces', () => {
+    const g = new GesturePatches(100, { compactFloor: 8 });
+    const remove: Patch = { op: 'remove', path: ['a'] };
+    expect(g.add([add(['a'], 0)], [remove])).toBe(true);
+    for (let i = 0; i < 1000; i++) {
+      expect(g.add([r(['a'], i + 1)], [r(['a'], i)])).toBe(true);
+      expect(g.inverse().length).toBeLessThanOrEqual(5);
+    }
+    expect(g.compacted()).toEqual({
+      patches: [add(['a'], 0), r(['a'], 1000)],
+      inversePatches: [r(['a'], 0), remove],
+    });
+  });
+
+  it('rejects a compaction floor that is not a positive integer', () => {
+    for (const compactFloor of [0, -1, 1.5, NaN, Infinity]) {
+      expect(() => new GesturePatches(10, { compactFloor })).toThrow(RangeError);
+    }
   });
 
   it('refuses an addition over the cap without changing anything, then accepts one that fits', () => {

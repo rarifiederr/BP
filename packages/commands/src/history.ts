@@ -109,45 +109,70 @@ export class History {
 const key = (path: readonly (string | number)[]) => JSON.stringify(path);
 
 /**
- * Shrinks a gesture's patches when every op is a `replace` and no path is a strict prefix of
- * another: keeps the last forward patch and the earliest inverse patch per path.
+ * Compacts each run of consecutive `replace` ops in one list, keeping the last op per path. Every other op stays where it
+ * is and ends the run, since `add` and `remove` can shift array indices; so does a `replace` of `length`, which can
+ * truncate an array. A run also ends before a path that is a strict prefix of one already in it, or has one there, so
+ * the ops kept from a run are independent. Returns `ops` itself when nothing was dropped.
+ */
+function compactRuns(ops: readonly Patch[], order: 'firstSeen' | 'lastSeen'): readonly Patch[] {
+  const out: Patch[] = [];
+  const run = new Map<string, Patch>();
+  /** Keys of every strict prefix of the paths in `run`. */
+  const prefixes = new Set<string>();
+  const endRun = () => {
+    for (const p of run.values()) {
+      out.push(p);
+    }
+    run.clear();
+    prefixes.clear();
+  };
+  for (const p of ops) {
+    if (p.op !== 'replace' || p.path[p.path.length - 1] === 'length') {
+      endRun();
+      out.push(p);
+      continue;
+    }
+    const k = key(p.path);
+    const own = p.path.map((_, n) => key(p.path.slice(0, n)));
+    if (prefixes.has(k) || own.some((prefix) => run.has(prefix))) {
+      endRun();
+    }
+    if (order === 'lastSeen') {
+      run.delete(k); // re-insert to keep the order of last occurrence
+    }
+    run.set(k, p);
+    for (const prefix of own) {
+      prefixes.add(prefix);
+    }
+  }
+  endRun();
+  return out.length === ops.length ? ops : out;
+}
+
+/**
+ * Shrinks a gesture's patches by dropping `replace` ops that a later one in the same run overwrites (see
+ * `compactRuns`). Each list is compacted in its own application order, so applying it gives the same result as before.
+ * `inversePatches` is newest-first, so the op kept per path restores the earliest value.
  */
 export function compactPatches(
   patches: readonly Patch[],
   inversePatches: readonly Patch[],
 ): { patches: readonly Patch[]; inversePatches: readonly Patch[] } {
-  const all = [...patches, ...inversePatches];
-  if (all.length === 0 || !all.every((p) => p.op === 'replace')) {
-    return { patches, inversePatches };
-  }
-  const keys = new Set(all.map((p) => key(p.path)));
-  for (const p of all) {
-    for (let n = 1; n < p.path.length; n++) {
-      if (keys.has(key(p.path.slice(0, n)))) {
-        return { patches, inversePatches };
-      }
-    }
-  }
-  const lastForward = new Map<string, Patch>();
-  for (const p of patches) {
-    lastForward.delete(key(p.path)); // re-insert to keep order of last occurrence
-    lastForward.set(key(p.path), p);
-  }
-  // Inverse patches are newest-first, so the earliest change is the last one listed per path.
-  const firstInverse = new Map<string, Patch>();
-  for (const p of inversePatches) {
-    firstInverse.set(key(p.path), p);
-  }
-  return { patches: [...lastForward.values()], inversePatches: [...firstInverse.values()] };
+  return {
+    patches: compactRuns(patches, 'lastSeen'),
+    inversePatches: compactRuns(inversePatches, 'firstSeen'),
+  };
 }
 
-/** Op count a gesture may reach before it is first compacted. */
+/** Default op count a gesture may reach before it is first compacted. */
 const GESTURE_COMPACT_FLOOR = 1024;
 
 /**
- * The patches of an open gesture, bounded in memory. Compacted with {@link compactPatches} whenever the op count passes
- * `GESTURE_COMPACT_FLOOR` and twice the count left by the last compaction (amortized O(1) per op), and always before a
- * dispatch is refused for passing `maxOps`.
+ * The patches of an open gesture, bounded by `maxOps`. Compacted with {@link compactPatches} whenever the op count passes
+ * both `compactFloor` and twice the count left by the last compaction, and always before a dispatch is refused for
+ * passing `maxOps`. Each compaction is O(ops held). While the compacted size is below about half of `maxOps` that is
+ * amortized O(1) per added op. Above it the amortized bound does not hold: compaction may run on most dispatches, each
+ * costing up to O(`maxOps`).
  */
 export class GesturePatches {
   private forward: Patch[] = [];
@@ -156,9 +181,14 @@ export class GesturePatches {
   private inverseCount = 0;
   private compactedSize = 0;
   private readonly maxOps: number;
+  private readonly compactFloor: number;
 
-  constructor(maxOps: number) {
+  constructor(maxOps: number, { compactFloor = GESTURE_COMPACT_FLOOR }: { compactFloor?: number } = {}) {
+    if (!Number.isInteger(compactFloor) || compactFloor < 1) {
+      throw new RangeError(`compactFloor must be a positive integer, got ${compactFloor}`);
+    }
     this.maxOps = maxOps;
+    this.compactFloor = compactFloor;
   }
 
   get isEmpty(): boolean {
@@ -171,7 +201,7 @@ export class GesturePatches {
    */
   add(patches: readonly Patch[], inversePatches: readonly Patch[]): boolean {
     const size = this.forward.length + this.inverseCount + patches.length + inversePatches.length;
-    if (size <= this.maxOps && size <= Math.max(GESTURE_COMPACT_FLOOR, 2 * this.compactedSize)) {
+    if (size <= this.maxOps && size <= Math.max(this.compactFloor, 2 * this.compactedSize)) {
       // Not `push(...patches)`: a large spread overflows the call stack.
       for (const p of patches) {
         this.forward.push(p);
