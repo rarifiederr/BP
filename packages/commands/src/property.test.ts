@@ -1,8 +1,10 @@
 import { withNullPrototypes, sequentialIds, validateDocument, type BpDocument } from '@bp/model';
 import { arbDocument } from '@bp/model/testing';
 import fc from 'fast-check';
+import { applyPatches, enablePatches, produceWithPatches, type Patch } from 'immer';
 import { describe, expect, it } from 'vitest';
 import { createEditor, type Editor } from './editor';
+import { GesturePatches } from './history';
 import type { Selection } from './selection';
 import { arbStep, resolveStep, testRegistry, type Step } from './testing';
 
@@ -187,6 +189,106 @@ describe('undo/redo properties', () => {
       }),
       { numRuns: 100 },
     );
+  });
+});
+
+enablePatches();
+
+interface Tree {
+  a?: number | { b: number };
+  b?: number | { b: number };
+  list: (number | { b: number })[];
+}
+
+const arbValue = fc.oneof(
+  fc.nat(9),
+  fc.nat(9).map((b) => ({ b })),
+);
+const arbKey = fc.constantFrom('a' as const, 'b' as const);
+const index = fc.nat(5);
+
+/** Mutations that make Immer emit `replace`, `add` and `remove` ops, some under a path another one replaces. */
+const arbMutation: fc.Arbitrary<(d: Tree) => void> = fc.oneof(
+  {
+    arbitrary: fc.tuple(arbKey, arbValue).map(
+      ([k, v]) =>
+        (d: Tree) =>
+          void (d[k] = v),
+    ),
+    weight: 4,
+  },
+  {
+    arbitrary: fc.tuple(arbKey, fc.nat(9)).map(([k, v]) => (d: Tree) => {
+      const child = d[k];
+      if (typeof child === 'object') {
+        child.b = v;
+      }
+    }),
+    weight: 3,
+  },
+  {
+    arbitrary: fc.tuple(index, arbValue).map(([i, v]) => (d: Tree) => {
+      if (d.list.length > 0) {
+        d.list[i % d.list.length] = v;
+      }
+    }),
+    weight: 4,
+  },
+  {
+    arbitrary: fc.tuple(index, fc.nat(9)).map(([i, v]) => (d: Tree) => {
+      const item = d.list[i % d.list.length];
+      if (typeof item === 'object') {
+        item.b = v;
+      }
+    }),
+    weight: 3,
+  },
+  { arbitrary: arbKey.map((k) => (d: Tree) => void delete d[k]), weight: 1 },
+  {
+    arbitrary: fc.tuple(index, arbValue).map(
+      ([i, v]) =>
+        (d: Tree) =>
+          void d.list.splice(i, 0, v),
+    ),
+    weight: 1,
+  },
+  { arbitrary: index.map((i) => (d: Tree) => void d.list.splice(i, 1)), weight: 1 },
+  { arbitrary: index.map((n) => (d: Tree) => void (d.list.length = Math.min(n, d.list.length))), weight: 1 },
+);
+
+describe('gesture compaction properties', () => {
+  it('compacted patches apply and invert exactly like the uncompacted ones', () => {
+    let compacted = 0;
+    const start: Tree = { a: { b: 0 }, b: 0, list: [0, { b: 1 }, 2] };
+    const arbDispatch = fc.array(arbMutation, { minLength: 1, maxLength: 3 });
+    fc.assert(
+      fc.property(fc.array(arbDispatch, { minLength: 1, maxLength: 60 }), (dispatches) => {
+        const gesture = new GesturePatches(Infinity, { compactFloor: 4 });
+        const forward: Patch[] = [];
+        let state = start;
+        for (const mutations of dispatches) {
+          const [next, patches, inversePatches] = produceWithPatches(state, (d: Tree) => {
+            for (const mutate of mutations) {
+              mutate(d);
+            }
+          });
+          expect(gesture.add(patches, inversePatches)).toBe(true);
+          forward.push(...patches);
+          state = next;
+          // Mid-gesture the inverse must already restore the start, as cancel reports it.
+          expect(applyPatches(state, gesture.inverse())).toStrictEqual(start);
+        }
+        const out = gesture.compacted();
+        expect(applyPatches(start, out.patches as Patch[])).toStrictEqual(state);
+        expect(applyPatches(state, out.inversePatches as Patch[])).toStrictEqual(start);
+        if (out.patches.length < forward.length) {
+          compacted++;
+        }
+      }),
+      { numRuns: 300, seed: 7 },
+    );
+    // Guards against the sequences never reaching anything compactable.
+    expect(compacted).toBeGreaterThanOrEqual(150);
   });
 });
 
