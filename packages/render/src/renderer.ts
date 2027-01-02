@@ -24,7 +24,11 @@ export interface RendererOptions {
   readonly backend?: BackendChoice;
   /** Called after each frame is flushed, with {@link Renderer.lastFrame} already set to that frame's result. */
   readonly onFrame?: (renderer: Renderer) => void;
-  /** The browser lost the WebGL context; frames are skipped until it comes back. */
+  /**
+   * The drawing surface is gone and frames are skipped: the browser lost the WebGL context, or
+   * {@link Renderer.resize} could not make a surface of the new size (either kind). `onContextRestored` may follow a
+   * lost context; an owner that waits for it in vain should rebuild the canvas and the renderer.
+   */
   readonly onContextLost?: () => void;
   readonly onContextRestored?: () => void;
 }
@@ -194,7 +198,8 @@ export class Renderer {
   /**
    * Sets the CSS size and device pixel ratio, and the canvas's pixel buffer: `device` when the browser gave
    * the exact size, otherwise `round(css × dpr)`. A CanvasKit surface has a fixed size, so this makes a new one,
-   * and draws at once so the cleared canvas is never shown.
+   * and draws at once so the cleared canvas is never shown. If the new surface can't be made, that is logged once
+   * and reported through {@link RendererOptions.onContextLost}.
    */
   resize(cssWidth: number, cssHeight: number, dpr: number, device?: DeviceSize): void {
     const width = Math.max(1, Math.round(device?.width ?? cssWidth * dpr));
@@ -214,6 +219,10 @@ export class Renderer {
     this.canvas.height = height;
     if (this.handle !== null) {
       this.handle = resizeSurface(this.ck, this.canvas, this.handle);
+      if (this.handle === null) {
+        console.error(`Blank Page: could not create a drawing surface of ${width} x ${height} pixels.`);
+        this.options.onContextLost?.();
+      }
     }
     this.invalidate();
     if (this.handle !== null) {

@@ -155,6 +155,8 @@ export function CanvasView({
             }
           },
           onContextLost: () => {
+            // It can be reported again before a restore (a failed resize, then the browser's event): one timer.
+            clearTimeout(restoreTimer);
             restoreTimer = setTimeout(() => setGeneration((g) => g + 1), CONTEXT_RESTORE_TIMEOUT_MS);
           },
           onContextRestored: () => clearTimeout(restoreTimer),
