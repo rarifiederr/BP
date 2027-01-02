@@ -69,6 +69,18 @@ Don't guess. Label the issue or PR `needs-human`, explain the question in a comm
 - **See the desktop app.** Run `pnpm dev`, then open `http://localhost:6080` (password `vscode`). For the web build, run `pnpm dev:web`.
 - **Host and container don't share installs.** `node_modules`, the Cargo target and the browsers live in volumes too, so run `pnpm install` separately on the host if you work there as well. Creating the container leaves empty `node_modules` and `target` folders on the host; git ignores them.
 
+## Desktop builds
+
+**Download a build.** The **Desktop build** workflow builds Blank Page for macOS (universal), Windows and Linux. In the repository's **Actions** tab, open **Desktop build**, pick a successful run on `main` and download the artifact for your platform (you need to be signed in to GitHub), then unzip it. It runs daily and on some pushes (merges made by auto-merge don't start it), so check the run's commit. Artifacts are kept for 14 days.
+
+**The builds are unsigned**, so macOS and Windows will warn you. Only run one you got from this repository.
+
+- **macOS:** Gatekeeper blocks the app, and may say it is damaged. After copying it to Applications, run `xattr -dr com.apple.quarantine "/Applications/Blank Page.app"`.
+- **Windows:** SmartScreen warns about an unknown publisher. Choose **More info**, then **Run anyway**.
+- **Linux:** install the `.deb`, `.rpm` or pacman package with your package manager (for pacman, run `makepkg -si` in the `pacman` folder), or make the AppImage executable (`chmod +x`) and run it.
+
+**Build it yourself.** You need Node (the version in `.node-version`), pnpm, a stable Rust toolchain and your platform's libraries, listed in [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/). Then run `pnpm install` and `pnpm --filter @bp/desktop tauri build`. The installers are written under `apps/desktop/src-tauri/target/release/bundle/`.
+
 ## Workflow
 
 - **Read first:** `CLAUDE.md` (agent ground rules), `docs/process/AUTONOMOUS_RUN.md` (the autonomous run procedure), `docs/ARCHITECTURE.md` (package layout and data flow), `docs/ui/shell-layout.md` (if you touch the UI) and #62 (testing conventions). If these files aren't on `main` yet, they arrive with PRs #64 and #65.
