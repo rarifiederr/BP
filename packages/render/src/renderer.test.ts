@@ -202,6 +202,42 @@ describe('Renderer', () => {
     expect(renderer.contextLost).toBe(true);
   });
 
+  it.each([
+    ['webgl', 'MakeOnScreenGLSurface'],
+    ['software', 'MakeSWCanvasSurface'],
+  ] as const)('reports a resize whose %s surface cannot be made, once', async (kind, maker) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const kit = fakeKit(real, kind === 'webgl');
+    let fail = false;
+    const ck = new Proxy(kit.ck, {
+      get: (target, prop, receiver) =>
+        fail && prop === maker ? () => null : (Reflect.get(target, prop, receiver) as unknown),
+    });
+    const onContextLost = vi.fn();
+    const canvas = new FakeCanvas() as unknown as HTMLCanvasElement;
+    const renderer = Renderer.create(ck, canvas, { onContextLost });
+    renderer.resize(100, 100, 1);
+    expect(renderer.backendKind).toBe(kind);
+    expect(onContextLost).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+
+    fail = true;
+    renderer.resize(200, 100, 1);
+    expect(onContextLost).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      'Blank Page: could not create a drawing surface of 200 x 100 pixels.',
+    );
+
+    // Later frames and sizes are skipped without reporting again.
+    renderer.resize(300, 100, 1);
+    renderer.invalidate();
+    await renderer.whenIdle();
+    expect(renderer.readPixel(5, 5)).toBeNull();
+    expect(onContextLost).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledOnce();
+  });
+
   it('stops listening, draws nothing and frees the surface on dispose', async () => {
     const { kit, canvas, renderer, doc } = setup();
     renderer.resize(100, 100, 1);

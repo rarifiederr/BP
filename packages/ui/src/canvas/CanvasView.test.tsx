@@ -188,6 +188,20 @@ describe('CanvasView states', () => {
     expect(screen.getByTestId('canvas')).not.toBe(first);
   });
 
+  it('keeps the canvas when a context reported lost twice is restored in time', async () => {
+    vi.useFakeTimers();
+    const { created, createRenderer } = harness();
+    render(<CanvasView load={() => Promise.resolve(KIT)} createRenderer={createRenderer} />);
+    await settle();
+    act(() => created[0]?.options.onContextLost?.());
+    act(() => created[0]?.options.onContextLost?.());
+    act(() => created[0]?.options.onContextRestored?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONTEXT_RESTORE_TIMEOUT_MS * 2);
+    });
+    expect(created).toHaveLength(1);
+  });
+
   it('keeps the canvas when the context is restored in time', async () => {
     vi.useFakeTimers();
     const { created, createRenderer } = harness();

@@ -160,6 +160,13 @@ describe('GL context handles', () => {
 });
 
 describe('resetGlState', () => {
+  // `resetGlState` (surface.ts) calls this private method optionally. If a canvaskit-wasm bump fails this test, the
+  // method was renamed or removed and the WebKit resets would silently stop: find its replacement first.
+  it('has _resetContext on the pinned CanvasKit Surface', () => {
+    const { Surface } = real as unknown as { Surface: { prototype: { _resetContext?: unknown } } };
+    expect(typeof Surface.prototype._resetContext).toBe('function');
+  });
+
   it('resets only WebGL surfaces and tolerates surfaces without the call', () => {
     const reset = vi.fn<() => void>();
     const surface = { _resetContext: reset } as never;

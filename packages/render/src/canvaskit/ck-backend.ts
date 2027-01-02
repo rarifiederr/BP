@@ -76,6 +76,8 @@ export class CanvasKitBackend implements DrawBackend {
   private frameObjects: Deletable[] = [];
   /** How many canvas saves each open `save`/`saveLayer` made, innermost last. */
   private depths: number[] = [];
+  /** The canvas's save count when the frame began. */
+  private startSaveCount = 0;
   private readonly paths = new Map<object, CachedPath>();
   private readonly blobs = new Map<string, CachedBlob>();
   private chromeFont: ChromeFont | null = null;
@@ -90,10 +92,16 @@ export class CanvasKitBackend implements DrawBackend {
   begin(canvas: Canvas): void {
     this.canvas = canvas;
     this.depths = [];
+    this.startSaveCount = canvas.getSaveCount();
   }
 
-  /** Deletes what the frame made (paints, shaders, effects) and drops unused cached paths. Call after `flush()`. */
+  /**
+   * Deletes what the frame made (paints, shaders, effects) and drops unused cached paths. Call after `flush()`.
+   * Also closes any `save` or `saveLayer` a frame that threw left open, so the next one doesn't draw inside a stale
+   * layer or clip.
+   */
   end(): void {
+    this.canvas?.restoreToCount(this.startSaveCount);
     this.canvas = null;
     for (const object of this.frameObjects) {
       object.delete();

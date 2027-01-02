@@ -2,6 +2,7 @@ import type { BpDocument } from '@bp/model';
 import { solidPaint } from '@bp/model';
 import type { CanvasKit, Surface } from 'canvaskit-wasm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { LayerSpec } from '../draw/backend';
 import { drawScene } from '../draw/draw-scene';
 import { drawOverlay } from '../draw/overlay';
 import { hitTest } from '../hit-test';
@@ -718,5 +719,72 @@ describe('CanvasKitBackend overlay primitives', () => {
       backend.dispose();
       surface.delete();
     }
+  });
+});
+
+describe('CanvasKitBackend save stack', () => {
+  const SPLIT: LayerSpec = {
+    opacity: 1,
+    blend: 'normal',
+    bounds: null,
+    filter: {
+      blurSigma: 0,
+      innerShadows: [{ dx: 2, dy: 2, sigma: 1, color: [0, 0, 0, 1] }],
+      dropShadows: [{ dx: 4, dy: 4, sigma: 1, color: [0, 0, 0, 1] }],
+    },
+  };
+
+  it('unwinds a frame that throws after a split saveLayer', () => {
+    const surface = ck.MakeSurface(20, 20) as Surface;
+    const canvas = surface.getCanvas();
+    const start = canvas.getSaveCount();
+    const backend = new CanvasKitBackend(ck);
+    expect(() => {
+      backend.begin(canvas);
+      try {
+        backend.save();
+        backend.clipRect({ x: 0, y: 0, width: 1, height: 1 });
+        backend.saveLayer(SPLIT);
+        expect(canvas.getSaveCount()).toBe(start + 3);
+        throw new Error('drawing failed');
+      } finally {
+        backend.end();
+      }
+    }).toThrow('drawing failed');
+    expect(canvas.getSaveCount()).toBe(start);
+    surface.delete();
+  });
+
+  it('ends a normal frame with a split layer balanced', () => {
+    const t = makeDoc();
+    t.add('rectangle', 'r', {
+      width: 10,
+      height: 10,
+      fills: fill(),
+      strokes: [],
+      effects: [
+        { type: 'innerShadow', visible: true, color: '#000000ff', x: 2, y: 2, blur: 2 },
+        { type: 'dropShadow', visible: true, color: '#000000ff', x: 4, y: 4, blur: 2 },
+      ],
+    });
+    const surface = ck.MakeSurface(20, 20) as Surface;
+    const canvas = surface.getCanvas();
+    const start = canvas.getSaveCount();
+    const backend = new CanvasKitBackend(ck);
+    const saveLayer = vi.spyOn(canvas, 'saveLayer');
+    backend.begin(canvas);
+    drawScene(backend, t.doc, PAGE, {
+      viewport: { zoom: 1, panX: 0, panY: 0 },
+      dpr: 1,
+      cssWidth: 20,
+      cssHeight: 20,
+    });
+    // Before end(), so the draw itself is balanced.
+    expect(saveLayer).toHaveBeenCalledTimes(2);
+    expect(canvas.getSaveCount()).toBe(start);
+    backend.end();
+    expect(canvas.getSaveCount()).toBe(start);
+    backend.dispose();
+    surface.delete();
   });
 });
